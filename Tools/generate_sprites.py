@@ -1,0 +1,1556 @@
+#!/usr/bin/env python3
+"""
+Deterministic 48x48 chibi pixel-art sprite generator for My Little Desktop Cat v5.0.
+Generates 5 cohesive coats (Mochi, Oreo, Shadow, Miso, Snowball), each with
+29 animation rows (384x1392 RGBA spritesheet.png + manifest.json).
+Also builds zoomed contact sheets for mandatory visual inspection.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import sys
+from pathlib import Path
+from typing import Callable, Dict, List, Optional, Tuple
+
+from PIL import Image, ImageDraw
+
+RGBA = Tuple[int, int, int, int]
+FW, FH = 48, 48
+COLS = 8
+ROWS = 29
+GROUND_Y = 44  # Bottom fur row; outline rests at y=45 (3px from bottom edge).
+
+# ---------------------------------------------------------------------------
+# Color helpers
+# ---------------------------------------------------------------------------
+
+def hx(s: str, a: int = 255) -> RGBA:
+    s = s.lstrip("#")
+    return (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16), a)
+
+
+# ---------------------------------------------------------------------------
+# 5 Cohesive Coat Palettes (hue-shifted outlines, 3-tone ramps)
+# ---------------------------------------------------------------------------
+
+COATS: Dict[str, Dict] = {
+    "Mochi": {
+        "name": "Mochi (Orange Tabby)",
+        "key": "Mochi",
+        "outline": hx("#472419"),
+        "base": hx("#EE8D3B"),
+        "shade": hx("#C96528"),
+        "hi": hx("#FFBE72"),
+        "stripe": hx("#B24A1D"),
+        "cream": hx("#FFF0DC"),
+        "cream_shade": hx("#E6CCA9"),
+        "belly": hx("#FFF3E4"),
+        "ear_in": hx("#F29298"),
+        "ear_in_dk": hx("#D66D77"),
+        "nose": hx("#E57482"),
+        "blush": hx("#F595A2", 205),
+        "eye": hx("#2B231F"),
+        "iris": hx("#5A9B59"),
+        "iris_hi": hx("#96D68B"),
+        "paw_pad": hx("#F0949E"),
+        "tail_tip": hx("#B24A1D"),
+        "chute_a": hx("#F26C5B"),
+        "chute_a_sh": hx("#C94A3E"),
+        "chute_a_hi": hx("#FF9A8B"),
+        "chute_b": hx("#FFF1DC"),
+        "chute_b_sh": hx("#DFC8A9"),
+        "cord": hx("#5C3729"),
+        "yarn": hx("#5AB2B8"),
+        "yarn_hi": hx("#9BE1E6"),
+        "yarn_sh": hx("#397D85"),
+        "bfly_a": hx("#74B9FF"),
+        "bfly_b": hx("#FFD466"),
+        "pattern": "tabby",
+    },
+    "Oreo": {
+        "name": "Oreo (Tuxedo)",
+        "key": "Oreo",
+        "outline": hx("#1C2230"),
+        "base": hx("#373E4F"),
+        "shade": hx("#262B38"),
+        "hi": hx("#58627A"),
+        "stripe": hx("#2A303E"),
+        "cream": hx("#F5F7FA"),
+        "cream_shade": hx("#CFD6E3"),
+        "belly": hx("#F5F7FA"),
+        "ear_in": hx("#EAA0AC"),
+        "ear_in_dk": hx("#C77786"),
+        "nose": hx("#E88196"),
+        "blush": hx("#F09CB0", 190),
+        "eye": hx("#1A2229"),
+        "iris": hx("#3FB86A"),
+        "iris_hi": hx("#8CE8A4"),
+        "paw_pad": hx("#EEA0B0"),
+        "tail_tip": hx("#F5F7FA"),
+        "chute_a": hx("#47BA97"),
+        "chute_a_sh": hx("#2E8F71"),
+        "chute_a_hi": hx("#85DFC3"),
+        "chute_b": hx("#F5F8FA"),
+        "chute_b_sh": hx("#CDD8DF"),
+        "cord": hx("#33404D"),
+        "yarn": hx("#F27C8F"),
+        "yarn_hi": hx("#FFB3C0"),
+        "yarn_sh": hx("#C44F65"),
+        "bfly_a": hx("#FFD166"),
+        "bfly_b": hx("#FF8FA3"),
+        "pattern": "tuxedo",
+    },
+    "Shadow": {
+        "name": "Shadow (Black Cat)",
+        "key": "Shadow",
+        "outline": hx("#13101F"),
+        "base": hx("#2E2B42"),
+        "shade": hx("#201E30"),
+        "hi": hx("#6A6791"),  # Moonlight rim highlight for readability on dark & light BG
+        "stripe": hx("#222033"),
+        "cream": hx("#3F3D59"),
+        "cream_shade": hx("#2B293D"),
+        "belly": hx("#393752"),
+        "ear_in": hx("#A96B8C"),
+        "ear_in_dk": hx("#824C6A"),
+        "nose": hx("#D686A0"),
+        "blush": hx("#D97A9D", 165),
+        "eye": hx("#15111F"),
+        "iris": hx("#F5BC38"),
+        "iris_hi": hx("#FFEB85"),
+        "paw_pad": hx("#9F6B8A"),
+        "tail_tip": hx("#565378"),
+        "chute_a": hx("#6B52AE"),
+        "chute_a_sh": hx("#493582"),
+        "chute_a_hi": hx("#9B82E0"),
+        "chute_b": hx("#F2C95D"),
+        "chute_b_sh": hx("#C99A32"),
+        "cord": hx("#382C52"),
+        "yarn": hx("#F2C95D"),
+        "yarn_hi": hx("#FFEEA1"),
+        "yarn_sh": hx("#B88924"),
+        "bfly_a": hx("#C29BFF"),
+        "bfly_b": hx("#FFE37A"),
+        "pattern": "solid",
+    },
+    "Miso": {
+        "name": "Miso (Calico)",
+        "key": "Miso",
+        "outline": hx("#452A24"),
+        "base": hx("#FFF4E6"),
+        "shade": hx("#E5D0B8"),
+        "hi": hx("#FFFFFF"),
+        "stripe": hx("#E67F3C"),   # Calico orange patch
+        "patch_dk": hx("#543832"), # Calico espresso patch
+        "cream": hx("#FFF4E6"),
+        "cream_shade": hx("#E0C9AF"),
+        "belly": hx("#FFF9F0"),
+        "ear_in": hx("#F2A0A8"),
+        "ear_in_dk": hx("#CF747E"),
+        "nose": hx("#E5798B"),
+        "blush": hx("#F59AA8", 205),
+        "eye": hx("#2B1F1C"),
+        "iris": hx("#8C5D3C"),
+        "iris_hi": hx("#C79263"),
+        "paw_pad": hx("#F29BA5"),
+        "tail_tip": hx("#543832"),
+        "chute_a": hx("#F28CA4"),
+        "chute_a_sh": hx("#C9617B"),
+        "chute_a_hi": hx("#FFB8C8"),
+        "chute_b": hx("#FFF5E8"),
+        "chute_b_sh": hx("#DFCBB4"),
+        "cord": hx("#633D39"),
+        "yarn": hx("#74B878"),
+        "yarn_hi": hx("#B0E3B2"),
+        "yarn_sh": hx("#4A854E"),
+        "bfly_a": hx("#FFB3C6"),
+        "bfly_b": hx("#90E0EF"),
+        "pattern": "calico",
+    },
+    "Snowball": {
+        "name": "Snowball (Cream Ragdoll)",
+        "key": "Snowball",
+        "outline": hx("#4C4352"),
+        "base": hx("#FAF5EF"),
+        "shade": hx("#DED3C8"),
+        "hi": hx("#FFFFFF"),
+        "stripe": hx("#B89F8B"),  # Toasted seal/taupe points
+        "cream": hx("#FFFDF9"),
+        "cream_shade": hx("#E3D8CC"),
+        "belly": hx("#FFFFFF"),
+        "ear_in": hx("#F2AEB8"),
+        "ear_in_dk": hx("#D68995"),
+        "nose": hx("#EB8DA0"),
+        "blush": hx("#F7ABB8", 200),
+        "eye": hx("#273047"),
+        "iris": hx("#52A6EB"),
+        "iris_hi": hx("#A3DCFF"),
+        "paw_pad": hx("#F0A5B5"),
+        "tail_tip": hx("#9E8371"),
+        "chute_a": hx("#66B2F0"),
+        "chute_a_sh": hx("#3D82BD"),
+        "chute_a_hi": hx("#A3D4FC"),
+        "chute_b": hx("#FFFFFF"),
+        "chute_b_sh": hx("#D2DCE6"),
+        "cord": hx("#4E5D70"),
+        "yarn": hx("#F094B4"),
+        "yarn_hi": hx("#FFC7DA"),
+        "yarn_sh": hx("#BF6082"),
+        "bfly_a": hx("#FF99B8"),
+        "bfly_b": hx("#FFE07D"),
+        "pattern": "ragdoll",
+    },
+}
+
+# ---------------------------------------------------------------------------
+# Manifest clip table (29 rows)
+# ---------------------------------------------------------------------------
+
+CLIPS: List[Tuple[str, int, float, bool]] = [
+    ("idle_sit",        6,  5.0, True),   # 0
+    ("idle_blink",      4,  8.5, False),  # 1
+    ("idle_ear_twitch", 4,  8.0, False),  # 2
+    ("idle_look",       5,  3.8, False),  # 3
+    ("walk",            8, 11.0, True),   # 4
+    ("run",             6, 14.0, True),   # 5
+    ("jump",            5, 10.5, False),  # 6
+    ("land",            4, 12.0, False),  # 7
+    ("fall",            4,  9.0, True),   # 8
+    ("stretch",         6,  5.5, False),  # 9
+    ("sleep_curl",      4,  6.5, False),  # 10
+    ("sleep_loop",      6,  2.8, True),   # 11
+    ("wake_stretch",    6,  5.0, False),  # 12
+    ("paw_play",        6, 10.5, True),   # 13
+    ("picked_up",       4,  7.5, True),   # 14
+    ("petted_happy",    6,  7.0, True),   # 15
+    ("sit_groom",       6,  6.0, True),   # 16
+    ("parachute_open",  4, 11.0, False),  # 17 (NEW)
+    ("parachute_glide", 6,  7.5, True),   # 18 (NEW)
+    ("parachute_land",  4, 10.5, False),  # 19 (NEW)
+    ("pounce_crouch",   6, 10.0, True),   # 20 (NEW)
+    ("icon_poke",       6,  8.5, True),   # 21 (NEW)
+    ("peek_hide",       6,  5.5, True),   # 22 (NEW)
+    ("loaf_sit",        6,  4.0, True),   # 23 (NEW)
+    ("yawn",            6,  5.5, False),  # 24 (NEW)
+    ("roll_belly",      8,  7.5, True),   # 25 (NEW)
+    ("chase_butterfly", 6,  9.0, True),   # 26 (NEW)
+    ("eat_treat",       6,  7.5, True),   # 27 (NEW)
+    ("startle_hop",     5, 11.0, False),  # 28 (NEW)
+]
+
+
+# ---------------------------------------------------------------------------
+# Crisp Pixel Canvas with Automatic 1px Outline Support
+# ---------------------------------------------------------------------------
+
+class Canvas:
+    def __init__(self, w: int = FW, h: int = FH):
+        self.w = w
+        self.h = h
+        self.img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        self.px = self.img.load()
+
+    def set(self, x: int, y: int, c: RGBA) -> None:
+        if 0 <= x < self.w and 0 <= y < self.h:
+            if c[3] == 255:
+                self.px[x, y] = c
+            elif c[3] > 0:
+                dst = self.px[x, y]
+                sa = c[3] / 255.0
+                da = dst[3] / 255.0
+                oa = sa + da * (1.0 - sa)
+                if oa > 0:
+                    r = int((c[0] * sa + dst[0] * da * (1.0 - sa)) / oa)
+                    g = int((c[1] * sa + dst[1] * da * (1.0 - sa)) / oa)
+                    b = int((c[2] * sa + dst[2] * da * (1.0 - sa)) / oa)
+                    self.px[x, y] = (r, g, b, int(oa * 255))
+
+    def get(self, x: int, y: int) -> RGBA:
+        if 0 <= x < self.w and 0 <= y < self.h:
+            return self.px[x, y]
+        return (0, 0, 0, 0)
+
+    def rect(self, x0: int, y0: int, x1: int, y1: int, c: RGBA) -> None:
+        for y in range(y0, y1 + 1):
+            for x in range(x0, x1 + 1):
+                self.set(x, y, c)
+
+    def ellipse(self, cx: float, cy: float, rx: float, ry: float, c: RGBA) -> None:
+        if rx <= 0 or ry <= 0:
+            return
+        for y in range(int(math.floor(cy - ry)) - 1, int(math.ceil(cy + ry)) + 2):
+            for x in range(int(math.floor(cx - rx)) - 1, int(math.ceil(cx + rx)) + 2):
+                dx = (x - cx) / rx
+                dy = (y - cy) / ry
+                if dx * dx + dy * dy <= 1.0:
+                    self.set(x, y, c)
+
+    def rounded_box(self, x0: int, y0: int, x1: int, y1: int, c: RGBA, cut_corners: bool = True) -> None:
+        for y in range(y0, y1 + 1):
+            for x in range(x0, x1 + 1):
+                if cut_corners and (x == x0 or x == x1) and (y == y0 or y == y1):
+                    continue
+                self.set(x, y, c)
+
+    def line(self, x0: int, y0: int, x1: int, y1: int, c: RGBA) -> None:
+        # Bresenham integer line (crisp pixel art, zero AA)
+        dx = abs(x1 - x0)
+        dy = -abs(y1 - y0)
+        sx = 1 if x0 < x1 else -1
+        sy = 1 if y0 < y1 else -1
+        err = dx + dy
+        x, y = x0, y0
+        while True:
+            self.set(x, y, c)
+            if x == x1 and y == y1:
+                break
+            e2 = 2 * err
+            if e2 >= dy:
+                err += dy
+                x += sx
+            if e2 <= dx:
+                err += dx
+                y += sy
+
+    def thick_curve(self, pts: List[Tuple[int, int]], c: RGBA, radius: int = 1) -> None:
+        for i in range(len(pts) - 1):
+            x0, y0 = pts[i]
+            x1, y1 = pts[i + 1]
+            steps = max(abs(x1 - x0), abs(y1 - y0), 1)
+            for s in range(steps + 1):
+                t = s / steps
+                x = int(round(x0 + (x1 - x0) * t))
+                y = int(round(y0 + (y1 - y0) * t))
+                if radius <= 1:
+                    self.set(x, y, c)
+                    self.set(x + 1, y, c)
+                    self.set(x, y + 1, c)
+                else:
+                    self.ellipse(x, y, radius, radius, c)
+
+    def composite(self, other: "Canvas", dx: int = 0, dy: int = 0) -> None:
+        for y in range(other.h):
+            for x in range(other.w):
+                c = other.get(x, y)
+                if c[3] > 0:
+                    self.set(x + dx, y + dy, c)
+
+    def apply_outline(self, outline_color: RGBA) -> None:
+        src = Image.new("RGBA", (self.w, self.h), (0, 0, 0, 0))
+        src.paste(self.img)
+        spx = src.load()
+        to_draw = []
+        for y in range(self.h):
+            for x in range(self.w):
+                if spx[x, y][3] == 0:
+                    for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+                        if 0 <= nx < self.w and 0 <= ny < self.h and spx[nx, ny][3] == 255:
+                            to_draw.append((x, y))
+                            break
+        for x, y in to_draw:
+            self.px[x, y] = outline_color
+
+
+def draw_shadow(bg: Canvas, cx: int = 24, y: int = 44, rx: int = 10) -> None:
+    sh = hx("#141222", 72)
+    sh_in = hx("#141222", 102)
+    for x in range(cx - rx, cx + rx + 1):
+        bg.set(x, y + 1, sh)
+    for x in range(cx - rx + 2, cx + rx - 1):
+        bg.set(x, y, sh_in)
+
+
+# ---------------------------------------------------------------------------
+# Coat-aware pixel primitives
+# ---------------------------------------------------------------------------
+
+def coat_color(pal: Dict, role: str) -> RGBA:
+    return pal[role]
+
+
+def draw_ears(c: Canvas, pal: Dict, lx: int, ly: int, rx: int, ry: int,
+              ear_tilt_l: int = 0, ear_tilt_r: int = 0, puff: bool = False) -> None:
+    """Draws cute pointed pixel ears anchored at their bases (lx, ly) and (rx, ry)."""
+    pat = pal["pattern"]
+    base = pal["base"]
+    shade = pal["shade"]
+    hi = pal["hi"]
+    ear_in = pal["ear_in"]
+    ear_in_dk = pal["ear_in_dk"]
+
+    l_col = base
+    r_col = base
+    if pat == "calico":
+        l_col = pal["stripe"]     # Orange left ear
+        r_col = pal["patch_dk"]   # Espresso right ear
+    elif pat == "ragdoll":
+        l_col = pal["stripe"]
+        r_col = pal["stripe"]
+
+    # Left ear
+    h = 6 if puff else 5
+    for row in range(h):
+        y = ly - row
+        x_shift = -ear_tilt_l if row >= 3 else 0
+        w = max(1, 5 - row)
+        if row == 4 and h == 5:
+            w = 1
+        x0 = lx + x_shift
+        for i in range(w):
+            col = l_col
+            if pat == "solid" and i == 0 and row >= 2:
+                col = hi
+            elif row == 0:
+                col = shade if pat == "tuxedo" else l_col
+            elif i == w - 1 and row < 3:
+                col = hi if pat != "solid" else shade
+            c.set(x0 + i, y, col)
+        # Pink inner ear triangle
+        if row in (1, 2) and w >= 3:
+            c.set(x0 + 1, y, ear_in if row == 1 else ear_in_dk)
+            if row == 1 and w >= 4:
+                c.set(x0 + 2, y, ear_in)
+
+    # Right ear
+    for row in range(h):
+        y = ry - row
+        x_shift = ear_tilt_r if row >= 3 else 0
+        w = max(1, 5 - row)
+        x1 = rx + x_shift
+        for i in range(w):
+            col = r_col
+            if pat == "solid" and i == 0 and row >= 2:
+                col = hi
+            elif i == 0 and row < 3 and pat != "calico":
+                col = hi
+            c.set(x1 - i, y, col)
+        if row in (1, 2) and w >= 3:
+            c.set(x1 - 1, y, ear_in if row == 1 else ear_in_dk)
+            if row == 1 and w >= 4:
+                c.set(x1 - 2, y, ear_in)
+
+
+def draw_head(
+    c: Canvas,
+    pal: Dict,
+    cx: int,
+    cy: int,
+    eye_mode: str = "open",
+    look_dx: int = 0,
+    look_dy: int = 0,
+    blush: bool = False,
+    ear_tilt_l: int = 0,
+    ear_tilt_r: int = 0,
+    profile: bool = False,
+    facing_mouth: str = "w",
+    mouth_open: bool = False,
+    ear_back: bool = False,
+) -> None:
+    """
+    Draws a charming 18x13 (front/3q) or 16x12 (profile) chibi cat head centered at (cx, cy).
+    """
+    pat = pal["pattern"]
+    base = pal["base"]
+    shade = pal["shade"]
+    hi = pal["hi"]
+    cream = pal["cream"]
+    stripe = pal["stripe"]
+    nose = pal["nose"]
+    eye_col = pal["eye"]
+    iris = pal["iris"]
+    iris_hi = pal["iris_hi"]
+    white = (255, 255, 255, 255)
+
+    rx = 8.4 if not profile else 7.6
+    ry = 6.2 if not profile else 5.8
+
+    # Ears behind head silhouette
+    elx = cx - 7 if not profile else cx - 6
+    erx = cx + 7 if not profile else cx + 5
+    ey = cy - 4
+    if ear_back:
+        draw_ears(c, pal, elx - 1, ey + 1, erx + 1, ey + 1, ear_tilt_l=1, ear_tilt_r=1)
+    else:
+        draw_ears(c, pal, elx, ey, erx, ey, ear_tilt_l=ear_tilt_l, ear_tilt_r=ear_tilt_r)
+
+    # Head base + 3-tone shading
+    for y in range(cy - 6, cy + 7):
+        for x in range(cx - 9, cx + 10):
+            dx = (x - cx) / rx
+            dy = (y - cy) / ry
+            d2 = dx * dx + dy * dy
+            if d2 <= 1.0:
+                col = base
+                if dy < -0.52:
+                    col = hi
+                elif dy > 0.56 or (dx < -0.68 and dy > 0.0):
+                    col = shade
+                # Cheek fluff widening
+                c.set(x, y, col)
+    # Extra cute cheek fluff pixels
+    c.set(cx - 8, cy + 2, shade if pat != "calico" else base)
+    c.set(cx + 8, cy + 2, base)
+
+    # Coat markings on head
+    if pat == "tabby":
+        # Forehead tabby M
+        for mx in (cx - 2, cx, cx + 2):
+            c.set(mx, cy - 5, stripe)
+            c.set(mx, cy - 4, stripe)
+        c.set(cx - 1, cy - 3, stripe)
+        c.set(cx + 1, cy - 3, stripe)
+        # Side cheek stripes
+        c.set(cx - 7, cy + 1, stripe)
+        c.set(cx - 6, cy + 2, stripe)
+        c.set(cx + 7, cy + 1, stripe)
+        c.set(cx + 6, cy + 2, stripe)
+        # Soft cream muzzle
+        c.ellipse(cx + (2 if profile else 0), cy + 3.2, 4.0, 2.3, cream)
+    elif pat == "tuxedo":
+        # Crisp white muzzle & inverted V chin/nose bridge
+        mx = cx + (2 if profile else 0)
+        c.ellipse(mx, cy + 3.3, 4.2, 2.4, cream)
+        c.rect(mx - 1, cy + 0, mx + 1, cy + 2, cream)
+        c.set(mx, cy - 1, cream)
+    elif pat == "solid":
+        # Subtle moonlight sheen along crown & ear side
+        c.rect(cx - 4, cy - 5, cx + 1, cy - 5, hi)
+        c.rect(cx - 5, cy - 4, cx - 2, cy - 4, hi)
+    elif pat == "calico":
+        # Orange left forehead patch, espresso right crown patch
+        for y in range(cy - 6, cy + 1):
+            for x in range(cx - 8, cx - 1):
+                if ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1.0 and (x + y < cx + cy - 3):
+                    c.set(x, y, stripe)
+        for y in range(cy - 6, cy + 0):
+            for x in range(cx + 2, cx + 9):
+                if ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1.0 and (x - cx) + (cy - y) > 4:
+                    c.set(x, y, pal["patch_dk"])
+        c.ellipse(cx + (2 if profile else 0), cy + 3.2, 3.6, 2.2, pal["belly"])
+    elif pat == "ragdoll":
+        # Soft toasted mask around eyes/nose
+        c.ellipse(cx + (2 if profile else 0), cy + 1.5, 4.6, 2.5, pal["cream_shade"])
+        c.set(cx - 4, cy - 4, pal["hi"])
+        c.set(cx - 3, cy - 4, pal["hi"])
+        c.ellipse(cx + (2 if profile else 0), cy + 3.4, 3.2, 2.0, pal["belly"])
+
+    # Eyes
+    if profile:
+        ex_list = [cx + 2]
+        ey_base = cy + look_dy
+        nx = cx + 6
+    else:
+        ex_list = [cx - 4 + look_dx, cx + 3 + look_dx]
+        ey_base = cy + look_dy
+        nx = cx + look_dx
+
+    for idx, ex in enumerate(ex_list):
+        ey = ey_base
+        if eye_mode == "open":
+            # Crisp 3x3 expressive eye with iris & white catchlight
+            c.rect(ex - 1, ey - 1, ex + 1, ey + 1, eye_col)
+            c.set(ex - 1, ey + 1, iris)
+            c.set(ex, ey + 1, iris)
+            c.set(ex + 1, ey + 1, iris_hi)
+            c.set(ex - 1, ey - 1, white)  # Catchlight!
+        elif eye_mode == "wide":
+            # Dilated excited/pounce eyes (3x4 with sparkle)
+            c.rect(ex - 1, ey - 2, ex + 1, ey + 1, eye_col)
+            c.set(ex - 1, ey + 1, iris)
+            c.set(ex + 1, ey + 1, iris_hi)
+            c.set(ex - 1, ey - 1, white)
+            c.set(ex + 1, ey - 2, white)
+        elif eye_mode == "blink":
+            c.line(ex - 1, ey + 1, ex + 1, ey + 1, pal["outline"])
+        elif eye_mode == "half":
+            c.rect(ex - 1, ey, ex + 1, ey + 1, eye_col)
+            c.set(ex, ey + 1, iris)
+            c.line(ex - 1, ey - 1, ex + 1, ey - 1, pal["outline"])
+            c.set(ex - 1, ey, white)
+        elif eye_mode == "happy":
+            # Cute ^ ^ happy arc
+            c.set(ex - 1, ey + 1, pal["outline"])
+            c.set(ex, ey, pal["outline"])
+            c.set(ex + 1, ey + 1, pal["outline"])
+        elif eye_mode == "sleep":
+            # Cozy curved closed lid
+            c.set(ex - 1, ey, pal["outline"])
+            c.set(ex, ey + 1, pal["outline"])
+            c.set(ex + 1, ey, pal["outline"])
+        elif eye_mode == "squint":
+            # > < yawn/squeezed eyes
+            if idx == 0:
+                c.set(ex - 1, ey - 1, pal["outline"])
+                c.set(ex, ey, pal["outline"])
+                c.set(ex - 1, ey + 1, pal["outline"])
+            else:
+                c.set(ex + 1, ey - 1, pal["outline"])
+                c.set(ex, ey, pal["outline"])
+                c.set(ex + 1, ey + 1, pal["outline"])
+
+    # Blush dots
+    if blush:
+        if profile:
+            c.set(cx + 0, cy + 2, pal["blush"])
+            c.set(cx + 1, cy + 2, pal["blush"])
+        else:
+            c.rect(cx - 6 + look_dx, cy + 2, cx - 5 + look_dx, cy + 2, pal["blush"])
+            c.rect(cx + 4 + look_dx, cy + 2, cx + 5 + look_dx, cy + 2, pal["blush"])
+
+    # Nose
+    ny = cy + 2
+    if profile:
+        c.set(nx, ny, nose)
+        c.set(nx, ny + 1, pal["outline"])
+    else:
+        c.set(nx - 1, ny, nose)
+        c.set(nx, ny, nose)
+        if mouth_open:
+            # Cute wide kitty yawn!
+            c.rect(nx - 2, ny + 1, nx + 1, ny + 4, hx("#6B2434"))
+            c.rect(nx - 1, ny + 2, nx + 0, ny + 4, hx("#F2798F"))
+            c.set(nx - 2, ny + 1, (255, 255, 255, 255))  # tiny fang
+            c.set(nx + 1, ny + 1, (255, 255, 255, 255))
+        elif facing_mouth == "w":
+            # Sweet tiny smiling cat mouth (center dips down slightly, corners lift up!)
+            c.set(nx - 2, ny + 1, pal["outline"])
+            c.set(nx - 1, ny + 2, pal["outline"])
+            c.set(nx, ny + 2, pal["outline"])
+            c.set(nx + 1, ny + 1, pal["outline"])
+        elif facing_mouth == "o":
+            c.set(nx - 1, ny + 1, hx("#D45A72"))
+            c.set(nx, ny + 1, hx("#D45A72"))
+
+
+def draw_tail(c: Canvas, pal: Dict, pts: List[Tuple[int, int]], puffed: bool = False) -> None:
+    pat = pal["pattern"]
+    base = pal["base"]
+    shade = pal["shade"]
+    stripe = pal["stripe"]
+    tip = pal.get("tail_tip", base)
+    r = 2 if puffed else 1
+
+    c.thick_curve(pts, base, radius=r)
+    # Stripes/tip
+    if pat == "tabby" and len(pts) >= 2:
+        for i in range(1, len(pts) - 1):
+            x, y = pts[i]
+            c.set(x, y, stripe)
+    if pat in ("tuxedo", "calico", "ragdoll", "solid", "tabby"):
+        tx, ty = pts[-1]
+        c.ellipse(tx + 0.5, ty + 0.5, 1.3 if puffed else 0.9, 1.3 if puffed else 0.9, tip)
+    # Subtle underside shade
+    if len(pts) >= 2:
+        mx, my = pts[1]
+        c.set(mx, my + 1, shade if pat != "solid" else pal["hi"])
+
+
+def draw_sitting_body(
+    c: Canvas,
+    pal: Dict,
+    cx: int,
+    bottom_y: int,
+    squash_x: float = 1.0,
+    squash_y: float = 1.0,
+    tail_phase: int = 0,
+    raise_paw: Optional[str] = None,  # "left", "right", "forward", None
+    lean_x: int = 0,
+) -> None:
+    pat = pal["pattern"]
+    base = pal["base"]
+    shade = pal["shade"]
+    hi = pal["hi"]
+    belly = pal["belly"]
+    stripe = pal["stripe"]
+
+    # Tail behind torso (sways smoothly)
+    tx_off = [-6, -5, -3, -1, 2, 4][tail_phase % 6]
+    ty_off = [0, -1, -2, -2, -1, 0][tail_phase % 6]
+    tail_pts = [
+        (cx - 5, bottom_y - 3),
+        (cx - 10 + tx_off // 2, bottom_y - 6),
+        (cx - 11 + tx_off, bottom_y - 12 + ty_off),
+        (cx - 9 + tx_off, bottom_y - 15 + ty_off),
+    ]
+    draw_tail(c, pal, tail_pts)
+
+    # Torso oval
+    rx = 6.8 * squash_x
+    ry = 6.4 * squash_y
+    bcy = bottom_y - ry
+    for y in range(int(bcy - ry) - 1, bottom_y + 1):
+        for x in range(int(cx - rx) - 1, int(cx + rx) + 2):
+            dx = (x - (cx + lean_x * 0.4)) / rx
+            dy = (y - bcy) / ry
+            if dx * dx + dy * dy <= 1.0:
+                col = base
+                if dx < -0.55 or dy > 0.65:
+                    col = shade
+                elif dx > 0.35 and dy < -0.25:
+                    col = hi
+                c.set(x, y, col)
+
+    # Coat markings on body
+    if pat == "tabby":
+        c.rect(cx - 6, bottom_y - 8, cx - 4, bottom_y - 8, stripe)
+        c.rect(cx - 6, bottom_y - 5, cx - 5, bottom_y - 5, stripe)
+    elif pat == "calico":
+        c.ellipse(cx - 4, bottom_y - 7, 2.8, 2.6, stripe)
+        c.ellipse(cx + 4, bottom_y - 5, 2.0, 2.2, pal["patch_dk"])
+
+    # Soft chest/belly bib
+    c.ellipse(cx + lean_x // 2, bottom_y - 5.2, 3.6 * squash_x, 4.4 * squash_y, belly)
+
+    # Front paws
+    paw_col = pal["cream"] if pat in ("tabby", "tuxedo", "calico") else (pal["stripe"] if pat == "ragdoll" else base)
+    # Left paw
+    if raise_paw == "left":
+        c.rounded_box(cx - 4, bottom_y - 8, cx - 2, bottom_y - 5, paw_col)
+        c.set(cx - 3, bottom_y - 7, pal["paw_pad"])
+    else:
+        c.rounded_box(cx - 5, bottom_y - 2, cx - 2, bottom_y, paw_col, cut_corners=False)
+        c.set(cx - 5, bottom_y, shade if pat == "solid" else pal["cream_shade"])
+
+    # Right paw
+    if raise_paw == "right":
+        c.rounded_box(cx + 2, bottom_y - 8, cx + 4, bottom_y - 5, paw_col)
+        c.set(cx + 3, bottom_y - 7, pal["paw_pad"])
+    elif raise_paw == "forward":
+        # Reaching rightwards (for paw_play / icon_poke!)
+        c.rounded_box(cx + 5, bottom_y - 7, cx + 11, bottom_y - 5, paw_col)
+        c.set(cx + 10, bottom_y - 5, pal["paw_pad"])
+    else:
+        c.rounded_box(cx + 1, bottom_y - 2, cx + 4, bottom_y, paw_col, cut_corners=False)
+        c.set(cx + 4, bottom_y, shade if pat == "solid" else pal["cream_shade"])
+
+
+def draw_emote_heart(c: Canvas, x: int, y: int, col: RGBA = hx("#F76D8E")) -> None:
+    hi = hx("#FFB8C9")
+    for dx, dy in ((-2, 0), (-1, 0), (1, 0), (2, 0), (-2, 1), (-1, 1), (0, 1), (1, 1), (2, 1),
+                   (-1, 2), (0, 2), (1, 2), (0, 3)):
+        c.set(x + dx, y + dy, col)
+    c.set(x - 1, y, hi)
+
+
+def draw_emote_sparkle(c: Canvas, x: int, y: int, col: RGBA = hx("#FFE066")) -> None:
+    c.set(x, y, (255, 255, 255, 255))
+    c.set(x - 1, y, col)
+    c.set(x + 1, y, col)
+    c.set(x, y - 1, col)
+    c.set(x, y + 1, col)
+
+
+def draw_emote_z(c: Canvas, x: int, y: int, big: bool = False, col: RGBA = hx("#69A7F5")) -> None:
+    ol = hx("#2C4E8A")
+    if not big:
+        for dx, dy in ((0, 0), (1, 0), (2, 0), (2, 1), (1, 2), (0, 3), (1, 3), (2, 3)):
+            c.set(x + dx, y + dy, col)
+        c.set(x + 1, y + 1, ol)
+    else:
+        for dx in range(4):
+            c.set(x + dx, y, col)
+            c.set(x + dx, y + 4, col)
+        c.set(x + 3, y + 1, col)
+        c.set(x + 2, y + 2, col)
+        c.set(x + 1, y + 3, col)
+        c.set(x, y + 4, ol)
+
+
+def draw_emote_question(c: Canvas, x: int, y: int, col: RGBA = hx("#F7B84B")) -> None:
+    for dx, dy in ((0, 0), (1, 0), (2, 0), (3, 1), (2, 2), (1, 3), (1, 5)):
+        c.set(x + dx, y + dy, col)
+
+
+def draw_emote_bang(c: Canvas, x: int, y: int, col: RGBA = hx("#FF5A5F")) -> None:
+    for dy in range(4):
+        c.set(x, y + dy, col)
+        c.set(x + 1, y + dy, col)
+    c.set(x, y + 5, col)
+    c.set(x + 1, y + 5, col)
+
+
+def draw_yarn_ball(c: Canvas, pal: Dict, cx: int, cy: int) -> None:
+    c.ellipse(cx, cy, 3.2, 3.0, pal["yarn"])
+    c.set(cx - 1, cy - 2, pal["yarn_hi"])
+    c.set(cx, cy - 2, pal["yarn_hi"])
+    c.set(cx - 2, cy - 1, pal["yarn_hi"])
+    c.set(cx + 1, cy + 1, pal["yarn_sh"])
+    c.set(cx, cy + 2, pal["yarn_sh"])
+    c.line(cx - 2, cy, cx + 2, cy - 1, pal["yarn_sh"])
+    c.line(cx - 1, cy + 1, cx + 2, cy + 1, pal["yarn_hi"])
+
+
+def draw_butterfly(c: Canvas, pal: Dict, cx: int, cy: int, wing_up: bool) -> None:
+    a, b = pal["bfly_a"], pal["bfly_b"]
+    dk = pal["outline"]
+    c.set(cx, cy, dk)
+    c.set(cx, cy + 1, dk)
+    if wing_up:
+        c.rect(cx - 3, cy - 2, cx - 1, cy, a)
+        c.rect(cx + 1, cy - 2, cx + 3, cy, a)
+        c.set(cx - 2, cy - 1, b)
+        c.set(cx + 2, cy - 1, b)
+    else:
+        c.rect(cx - 3, cy, cx - 1, cy + 2, a)
+        c.rect(cx + 1, cy, cx + 3, cy + 2, a)
+        c.set(cx - 2, cy + 1, b)
+        c.set(cx + 2, cy + 1, b)
+
+
+def draw_fish_treat(c: Canvas, cx: int, cy: int, bitten: bool = False) -> None:
+    body = hx("#69B4D8")
+    hi = hx("#B2E3FA")
+    sh = hx("#3E7FA3")
+    if not bitten:
+        c.ellipse(cx, cy, 4.0, 2.2, body)
+        c.rect(cx - 2, cy - 1, cx + 1, cy - 1, hi)
+        c.rect(cx - 2, cy + 1, cx + 1, cy + 1, sh)
+        c.set(cx + 2, cy, hx("#1D2D3D"))  # eye
+        # tail fin
+        c.set(cx - 5, cy - 1, sh)
+        c.set(cx - 5, cy + 1, sh)
+        c.set(cx - 4, cy, body)
+    else:
+        # Half-eaten cute fish bone tail
+        c.ellipse(cx - 1, cy, 2.4, 1.8, body)
+        c.set(cx - 1, cy - 1, hi)
+        c.set(cx - 4, cy - 1, sh)
+        c.set(cx - 4, cy + 1, sh)
+        c.set(cx - 3, cy, body)
+        c.set(cx + 2, cy, hx("#F0E6DC"))
+
+
+def draw_parachute_canopy(c: Canvas, pal: Dict, cx: int, top_y: int, width_rx: float, height_ry: float,
+                          cat_anchor_x: int, cat_anchor_y: int, fold_frac: float = 0.0,
+                          draw_cords: bool = True, cord_layer: Optional[Canvas] = None) -> None:
+    """
+    Draws a crisp striped dome canopy with scalloped hem and diagonal harness cords.
+    Cords are rendered onto cord_layer (behind the cat!) so they NEVER cross the cat's face.
+    fold_frac=0 is fully open; fold_frac=1 is collapsed flat.
+    """
+    a = pal["chute_a"]
+    a_sh = pal["chute_a_sh"]
+    a_hi = pal["chute_a_hi"]
+    b = pal["chute_b"]
+    b_sh = pal["chute_b_sh"]
+    cord = pal["cord"]
+
+    rx = max(3.5, width_rx * (1.0 - fold_frac * 0.55))
+    ry = max(2.5, height_ry * (1.0 - fold_frac * 0.6))
+    hem_y = int(round(top_y + ry))
+
+    # Draw harness cords cleanly behind the cat onto cord_layer (connecting to raised paws!)
+    if draw_cords and fold_frac < 0.75:
+        target = cord_layer if cord_layer is not None else c
+        left_x = int(round(cx - rx + 2))
+        mid_l = int(round(cx - rx * 0.42))
+        mid_r = int(round(cx + rx * 0.42))
+        right_x = int(round(cx + rx - 2))
+        target.line(left_x, hem_y, cat_anchor_x - 6, cat_anchor_y, cord)
+        target.line(mid_l, hem_y, cat_anchor_x - 5, cat_anchor_y, cord)
+        target.line(mid_r, hem_y, cat_anchor_x + 5, cat_anchor_y, cord)
+        target.line(right_x, hem_y, cat_anchor_x + 6, cat_anchor_y, cord)
+
+    # Dome shape with 5 alternating stripes + top highlight + scalloped rim
+    canopy = Canvas()
+    for y in range(max(1, top_y), min(FH - 1, hem_y + 1)):
+        dy = (y - (top_y + ry)) / max(1.0, ry)
+        for x in range(max(1, int(cx - rx - 1)), min(FW - 1, int(cx + rx + 2))):
+            dx = (x - cx) / max(1.0, rx)
+            if dx * dx + dy * dy <= 1.0:
+                # 5 crisp vertical curved panels
+                stripe_idx = int((dx + 1.0) * 2.5)
+                is_a = (stripe_idx % 2 == 0)
+                if dy < -0.58:
+                    col = a_hi if is_a else b
+                elif y == hem_y or (y == hem_y - 1 and (x % 3 == 0)):
+                    col = a_sh if is_a else b_sh
+                else:
+                    col = a if is_a else b
+                canopy.set(x, y, col)
+
+    # Scalloped bottom bumps
+    for sx in range(int(cx - rx + 2), int(cx + rx - 1), 5):
+        canopy.set(sx, hem_y + 1, a_sh if ((sx // 5) % 2 == 0) else b_sh)
+    # Little top finial nub
+    canopy.set(cx, max(1, top_y - 1), a_hi)
+    canopy.apply_outline(pal["outline"])
+    c.composite(canopy)
+
+
+def draw_dangling_cat(c: Canvas, pal: Dict, cx: int, top_y: int, kick_phase: int, happy: bool = True,
+                      tilt_dx: int = 0) -> None:
+    """Adorable dangling kitten used for picked_up and parachute glide."""
+    pat = pal["pattern"]
+    base = pal["base"]
+    shade = pal["shade"]
+    belly = pal["belly"]
+    paw_col = pal["cream"] if pat in ("tabby", "tuxedo", "calico") else (pal["stripe"] if pat == "ragdoll" else base)
+
+    # Kicking tail
+    t_off = [-4, -1, 3, 1][kick_phase % 4]
+    draw_tail(c, pal, [
+        (cx - 2, top_y + 13),
+        (cx - 6 + t_off // 2, top_y + 16),
+        (cx - 5 + t_off, top_y + 19),
+    ])
+
+    # Stretched oval hanging torso
+    c.ellipse(cx, top_y + 10.5, 4.8, 5.2, base)
+    c.ellipse(cx, top_y + 11.2, 2.8, 3.6, belly)
+    if pat == "tabby":
+        c.set(cx - 4, top_y + 9, pal["stripe"])
+        c.set(cx + 4, top_y + 9, pal["stripe"])
+    elif pat == "calico":
+        c.ellipse(cx - 3, top_y + 10, 2.0, 2.2, pal["stripe"])
+
+    # Back dangling legs kicking playfully
+    lk = [0, 2, 1, -1][kick_phase % 4]
+    rk = [2, 0, -1, 1][kick_phase % 4]
+    c.rounded_box(cx - 4, top_y + 14 + lk // 2, cx - 2, top_y + 17 + lk // 2, paw_col, cut_corners=False)
+    c.rounded_box(cx + 2, top_y + 14 + rk // 2, cx + 4, top_y + 17 + rk // 2, paw_col, cut_corners=False)
+    # Cute pink toe beans
+    c.set(cx - 3, top_y + 16 + lk // 2, pal["paw_pad"])
+    c.set(cx + 3, top_y + 16 + rk // 2, pal["paw_pad"])
+
+    # Tiny raised front paws holding straps / flailing
+    if happy:
+        c.rounded_box(cx - 6, top_y + 6, cx - 4, top_y + 8, paw_col)
+        c.rounded_box(cx + 4, top_y + 6, cx + 6, top_y + 8, paw_col)
+    else:
+        c.rounded_box(cx - 6, top_y + 9 + (kick_phase % 2), cx - 4, top_y + 11 + (kick_phase % 2), paw_col)
+        c.rounded_box(cx + 4, top_y + 9 + ((kick_phase + 1) % 2), cx + 6, top_y + 11 + ((kick_phase + 1) % 2), paw_col)
+
+    draw_head(
+        c, pal, cx + tilt_dx, top_y + 1,
+        eye_mode="happy" if happy else "wide",
+        blush=happy,
+        facing_mouth="w" if happy else "o",
+        ear_tilt_l=-1 if happy else 0,
+        ear_tilt_r=-1 if happy else 0,
+    )
+
+
+def draw_side_body(
+    c: Canvas,
+    pal: Dict,
+    cx: int,
+    bottom_y: int,
+    leg_offsets: Tuple[int, int, int, int],  # (back_l, back_r, front_l, front_r) dx
+    leg_lift: Tuple[int, int, int, int] = (0, 0, 0, 0),
+    body_h: int = 7,
+    body_w: int = 16,
+    bob_y: int = 0,
+    tail_wave: int = 0,
+    head_dx: int = 9,
+    head_dy: int = -11,
+    eye_mode: str = "open",
+    mouth: str = "w",
+    mouth_open: bool = False,
+    arched_back: bool = False,
+    puffed_tail: bool = False,
+    ear_back: bool = False,
+) -> None:
+    pat = pal["pattern"]
+    base = pal["base"]
+    shade = pal["shade"]
+    hi = pal["hi"]
+    belly = pal["belly"]
+    paw_col = pal["cream"] if pat in ("tabby", "tuxedo", "calico") else (pal["stripe"] if pat == "ragdoll" else base)
+
+    by = bottom_y - 4 + bob_y
+    half_w = body_w // 2
+
+    # Tail behind rump
+    tx0 = cx - half_w + 1
+    ty0 = by - body_h + 3
+    if arched_back:
+        tail_pts = [(tx0, ty0), (tx0 - 3, ty0 - 6), (tx0 - 1, ty0 - 12), (tx0 + 1, ty0 - 15)]
+    else:
+        tail_pts = [
+            (tx0, ty0),
+            (tx0 - 5, ty0 - 3 + tail_wave),
+            (tx0 - 7, ty0 - 9 + tail_wave),
+            (tx0 - 5, ty0 - 12 + tail_wave),
+        ]
+    draw_tail(c, pal, tail_pts, puffed=puffed_tail)
+
+    # Back legs (drawn darker behind body)
+    leg_col_bk = shade
+    for i, lx_off in enumerate((leg_offsets[0], leg_offsets[2])):
+        bx = (cx - half_w + 3 if i == 0 else cx + half_w - 4) + lx_off
+        ly_bot = bottom_y - leg_lift[0 if i == 0 else 2]
+        c.rect(bx - 1, by - 2, bx + 1, ly_bot - 1, leg_col_bk)
+        c.rect(bx - 1, ly_bot - 1, bx + 2, ly_bot, paw_col if pat != "solid" else leg_col_bk)
+
+    # Side torso oval (or arched hump for startle_hop!)
+    for y in range(by - body_h - (4 if arched_back else 0), by + 1):
+        for x in range(cx - half_w, cx + half_w + 1):
+            dx = (x - cx) / max(1.0, half_w)
+            arch_shift = -3.2 * (1.0 - dx * dx) if arched_back else 0.0
+            dy = (y - (by - body_h * 0.5 + arch_shift)) / max(1.0, body_h * 0.55)
+            if dx * dx + dy * dy <= 1.0:
+                col = base
+                if dy < -0.52:
+                    col = hi
+                elif dy > 0.58:
+                    col = belly if pat in ("tabby", "tuxedo") else shade
+                c.set(x, y, col)
+
+    # Markings on side body
+    if pat == "tabby":
+        for sx in (cx - 4, cx, cx + 3):
+            c.rect(sx, by - body_h + 1, sx + 1, by - body_h + 3, pal["stripe"])
+    elif pat == "calico":
+        c.ellipse(cx - 3, by - body_h + 2, 3.2, 2.4, pal["stripe"])
+        c.ellipse(cx + 3, by - body_h + 3, 2.4, 2.0, pal["patch_dk"])
+    elif pat == "tuxedo":
+        c.ellipse(cx + 2, by - 1, 4.5, 1.8, belly)
+
+    # Front legs
+    for i, lx_off in enumerate((leg_offsets[1], leg_offsets[3])):
+        bx = (cx - half_w + 4 if i == 0 else cx + half_w - 3) + lx_off
+        ly_bot = bottom_y - leg_lift[1 if i == 0 else 3]
+        c.rect(bx - 1, by - 2, bx + 1, ly_bot - 1, base)
+        c.rect(bx - 1, ly_bot - 1, bx + 2, ly_bot, paw_col)
+
+    # Head in 3/4 profile facing right
+    draw_head(
+        c, pal, cx + head_dx, by + head_dy,
+        eye_mode=eye_mode, profile=True, facing_mouth=mouth,
+        mouth_open=mouth_open, ear_back=ear_back,
+    )
+
+
+def draw_loaf_cat(c: Canvas, pal: Dict, cx: int, bottom_y: int, breathe: int = 0, tail_wag: int = 0,
+                  eye_mode: str = "half") -> None:
+    """Super cozy tucked-paw bread loaf pose."""
+    pat = pal["pattern"]
+    base = pal["base"]
+    shade = pal["shade"]
+    hi = pal["hi"]
+    stripe = pal["stripe"]
+
+    # Wrapped tail along front/side
+    tw = [0, 1, 2, 1, 0, -1][tail_wag % 6]
+    draw_tail(c, pal, [(cx - 10, bottom_y - 2), (cx - 13, bottom_y - 3 + tw), (cx - 10, bottom_y - 5 + tw)])
+
+    # Rounded loaf body
+    rx = 11.2
+    ry = 6.2 - breathe * 0.4
+    cy = bottom_y - ry + 1
+    for y in range(int(cy - ry) - 1, bottom_y + 1):
+        for x in range(cx - 12, cx + 13):
+            dx = (x - cx) / rx
+            dy = (y - cy) / ry
+            if dx * dx + dy * dy <= 1.0:
+                col = base
+                if dy < -0.55:
+                    col = hi
+                elif dy > 0.65:
+                    col = shade
+                c.set(x, y, col)
+
+    if pat == "tabby":
+        for sx in (cx - 6, cx - 2, cx + 2):
+            c.rect(sx, bottom_y - 8, sx + 1, bottom_y - 5, stripe)
+    elif pat == "calico":
+        c.ellipse(cx - 5, bottom_y - 6, 3.6, 3.0, stripe)
+        c.ellipse(cx + 3, bottom_y - 5, 3.0, 2.5, pal["patch_dk"])
+    elif pat == "tuxedo":
+        c.ellipse(cx + 4, bottom_y - 2, 3.8, 1.8, pal["belly"])
+
+    # Tucked front paw hints
+    paw_col = pal["cream"] if pat in ("tabby", "tuxedo", "calico") else (pal["stripe"] if pat == "ragdoll" else base)
+    c.rect(cx + 2, bottom_y - 1, cx + 5, bottom_y, paw_col)
+    c.rect(cx + 7, bottom_y - 1, cx + 9, bottom_y, paw_col)
+
+    draw_head(c, pal, cx + 4, bottom_y - 9 + breathe, eye_mode=eye_mode, blush=True)
+
+
+# ---------------------------------------------------------------------------
+# All 29 Animation Generators
+# ---------------------------------------------------------------------------
+
+def render_clip(clip_name: str, frame_count: int, pal: Dict) -> List[Image.Image]:
+    frames: List[Image.Image] = []
+    ol = pal["outline"]
+
+    for f in range(frame_count):
+        bg = Canvas()
+        cat = Canvas()
+        fx = Canvas()  # Props/emotes drawn cleanly on top
+
+        if clip_name == "idle_sit":
+            by = 1 if f in (2, 3) else 0
+            draw_shadow(bg, 24, 44, 10)
+            draw_sitting_body(cat, pal, 24, GROUND_Y, tail_phase=f)
+            draw_head(cat, pal, 24, 26 + by, eye_mode="open")
+
+        elif clip_name == "idle_blink":
+            draw_shadow(bg, 24, 44, 10)
+            draw_sitting_body(cat, pal, 24, GROUND_Y, tail_phase=f)
+            mode = ("open", "half", "blink", "open")[f]
+            draw_head(cat, pal, 24, 26, eye_mode=mode)
+
+        elif clip_name == "idle_ear_twitch":
+            draw_shadow(bg, 24, 44, 10)
+            draw_sitting_body(cat, pal, 24, GROUND_Y, tail_phase=f)
+            tl = (0, -1, 1, 0)[f]
+            tr = (0, 1, -1, 0)[f]
+            draw_head(cat, pal, 24, 26, ear_tilt_l=tl, ear_tilt_r=tr)
+
+        elif clip_name == "idle_look":
+            draw_shadow(bg, 24, 44, 10)
+            draw_sitting_body(cat, pal, 24, GROUND_Y, tail_phase=f)
+            ldx = (0, -1, -1, 1, 1)[f]
+            draw_head(cat, pal, 24 + (1 if f >= 3 else (-1 if f in (1, 2) else 0)), 26, look_dx=ldx)
+
+        elif clip_name == "walk":
+            draw_shadow(bg, 24, 44, 11)
+            cycle = [
+                ((-3, 2, 2, -2), (0, 2, 0, 2), 0),
+                ((-1, 3, 1, 0), (1, 0, 2, 0), -1),
+                ((1, 1, -1, 2), (0, 0, 1, 0), -1),
+                ((3, -1, -3, 1), (0, 1, 0, 1), 0),
+                ((2, -3, -2, -1), (2, 0, 0, 2), 0),
+                ((0, -2, 0, -2), (1, 0, 2, 0), -1),
+                ((-2, 0, 2, 0), (0, 2, 1, 0), -1),
+                ((-3, 1, 3, -1), (0, 1, 0, 1), 0),
+            ][f]
+            draw_side_body(cat, pal, 22, GROUND_Y, cycle[0], cycle[1], bob_y=cycle[2],
+                           tail_wave=(f % 4) - 1, head_dx=9, head_dy=-10)
+
+        elif clip_name == "run":
+            draw_shadow(bg, 24, 44, 12 if f % 3 != 1 else 9)
+            cycle = [
+                ((-5, -3, 4, 5), (2, 3, 2, 1), -2),
+                ((-6, -4, 5, 6), (4, 4, 4, 4), -4),
+                ((-2, 1, 2, 0), (0, 1, 3, 2), -1),
+                ((2, 4, -3, -2), (2, 1, 0, 2), 0),
+                ((0, 3, -1, 2), (3, 3, 3, 3), -3),
+                ((-3, -1, 2, 3), (1, 2, 1, 0), -1),
+            ][f]
+            draw_side_body(cat, pal, 22, GROUND_Y, cycle[0], cycle[1], body_h=6, body_w=18,
+                           bob_y=cycle[2], tail_wave=2 - (f % 3), head_dx=10, head_dy=-9,
+                           eye_mode="wide")
+
+        elif clip_name == "jump":
+            if f == 0:
+                draw_shadow(bg, 24, 44, 11)
+                draw_side_body(cat, pal, 22, GROUND_Y, (-2, -1, 2, 1), body_h=6, bob_y=2, head_dx=9, head_dy=-9, eye_mode="wide")
+            elif f in (1, 2, 3):
+                lift = (6, 11, 8)[f - 1]
+                draw_shadow(bg, 24, 44, max(6, 10 - lift // 3))
+                draw_side_body(cat, pal, 22, GROUND_Y - lift, (-4, -3, 4, 5), (2, 1, 3, 2),
+                               body_h=6, body_w=17, head_dx=10, head_dy=-11, eye_mode="wide")
+            else:
+                draw_shadow(bg, 24, 44, 9)
+                draw_side_body(cat, pal, 22, GROUND_Y - 2, (-2, -1, 3, 2), (1, 0, 1, 0),
+                               body_h=6, head_dx=9, head_dy=-10)
+
+        elif clip_name == "land":
+            sx = (1.18, 1.08, 0.98, 1.0)[f]
+            sy = (0.78, 0.90, 1.04, 1.0)[f]
+            hy = (29, 27, 25, 26)[f]
+            draw_shadow(bg, 24, 44, int(10 * sx))
+            draw_sitting_body(cat, pal, 24, GROUND_Y, squash_x=sx, squash_y=sy, tail_phase=f)
+            draw_head(cat, pal, 24, hy, eye_mode="blink" if f == 0 else "open")
+
+        elif clip_name == "fall":
+            w = (f % 2) * 2
+            draw_side_body(cat, pal, 22, 34 + (f % 2), (-4, -3, 4, 4), (3, 1 + w, 2, 4 - w),
+                           body_h=6, body_w=16, tail_wave=-2 + w, head_dx=9, head_dy=-11,
+                           eye_mode="wide", mouth="o")
+
+        elif clip_name == "stretch":
+            draw_shadow(bg, 24, 44, 12)
+            if f in (0, 5):
+                draw_sitting_body(cat, pal, 24, GROUND_Y, tail_phase=f)
+                draw_head(cat, pal, 24, 26)
+            else:
+                # Classic front-low bow, rump-high cat yoga stretch!
+                dip = (2, 4, 4, 2)[f - 1]
+                draw_side_body(cat, pal, 21, GROUND_Y, (-2, -1, 5, 6), (0, 0, 0, 0),
+                               body_h=6, body_w=19, bob_y=-2, tail_wave=-4, head_dx=11, head_dy=-4 + dip // 2,
+                               eye_mode="happy", mouth="w")
+
+        elif clip_name == "sleep_curl":
+            draw_shadow(bg, 24, 44, 10 + f)
+            if f == 0:
+                draw_sitting_body(cat, pal, 24, GROUND_Y, tail_phase=0)
+                draw_head(cat, pal, 24, 26, eye_mode="half")
+            elif f == 1:
+                draw_loaf_cat(cat, pal, 24, GROUND_Y, breathe=0, tail_wag=1, eye_mode="half")
+            else:
+                draw_loaf_cat(cat, pal, 24, GROUND_Y + 1, breathe=f - 1, tail_wag=2, eye_mode="sleep")
+
+        elif clip_name == "sleep_loop":
+            br = 1 if f in (2, 3, 4) else 0
+            draw_shadow(bg, 24, 44, 13)
+            draw_loaf_cat(cat, pal, 24, GROUND_Y + 1, breathe=br, tail_wag=f, eye_mode="sleep")
+            # Rising floating pixel Zzz
+            zy = 22 - (f * 2)
+            draw_emote_z(fx, 33 + (f % 2), zy, big=(f >= 3))
+            if f >= 2:
+                draw_emote_z(fx, 29, zy + 7, big=False)
+
+        elif clip_name == "wake_stretch":
+            draw_shadow(bg, 24, 44, 12)
+            if f in (0, 5):
+                draw_sitting_body(cat, pal, 24, GROUND_Y, tail_phase=f)
+                draw_head(cat, pal, 24, 26, eye_mode="half" if f == 0 else "open", blush=(f == 5))
+            else:
+                draw_side_body(cat, pal, 21, GROUND_Y, (-2, -1, 5, 6), body_h=6, body_w=19,
+                               bob_y=-2, tail_wave=-3, head_dx=11, head_dy=-3, eye_mode="happy")
+                if f in (2, 3):
+                    draw_emote_sparkle(fx, 35, 19)
+
+        elif clip_name == "paw_play":
+            draw_shadow(bg, 22, 44, 10)
+            ball_x = (33, 35, 39, 41, 38, 34)[f]
+            ball_y = (41, 40, 38, 40, 41, 41)[f]
+            draw_sitting_body(cat, pal, 21, GROUND_Y, tail_phase=f, raise_paw="forward" if f in (1, 2, 3) else "right", lean_x=2)
+            draw_head(cat, pal, 22, 26 + (1 if f in (1, 2) else 0), eye_mode="wide", look_dx=1)
+            draw_yarn_ball(fx, pal, ball_x, ball_y)
+
+        elif clip_name == "picked_up":
+            sway = (-1, 0, 1, 0)[f]
+            draw_dangling_cat(cat, pal, 24 + sway, 18, f, happy=False)
+
+        elif clip_name == "petted_happy":
+            by = 1 if f in (1, 2, 4) else 0
+            draw_shadow(bg, 24, 44, 10)
+            draw_sitting_body(cat, pal, 24, GROUND_Y, squash_x=1.0 + by * 0.04, squash_y=1.0 - by * 0.04, tail_phase=f)
+            draw_head(cat, pal, 24, 26 + by, eye_mode="happy", blush=True)
+            hx_pos = 14 if f % 2 == 0 else 33
+            hy_pos = 16 - (f % 3) * 3
+            draw_emote_heart(fx, hx_pos, hy_pos)
+            if f in (1, 3, 5):
+                draw_emote_heart(fx, 34 if f % 2 == 0 else 13, 21 - (f % 2) * 3, hx("#FFA0B4"))
+
+        elif clip_name == "sit_groom":
+            draw_shadow(bg, 24, 44, 10)
+            lick = f in (1, 2, 4)
+            draw_sitting_body(cat, pal, 24, GROUND_Y, tail_phase=f, raise_paw="right" if lick else None)
+            draw_head(cat, pal, 24 + (1 if lick else 0), 26 + (1 if lick else 0),
+                      eye_mode="happy" if lick else "open", blush=lick)
+
+        # ---- 12 NEW v5.0 ANIMATIONS ----
+
+        elif clip_name == "parachute_open":
+            # Canopy rapidly pops open above the cat; cords cleanly attach behind paws (ZERO face overlap!)
+            open_frac = (0.78, 0.45, 0.12, 0.0)[f]
+            draw_parachute_canopy(fx, pal, 24, 2 + (3 - f) * 2, 18.0, 11.5, 24, 33,
+                                  fold_frac=open_frac, cord_layer=bg)
+            draw_dangling_cat(cat, pal, 24, 27 - (1 if f == 3 else 0), f, happy=(f >= 2))
+            if f in (1, 2):
+                puff = (255, 255, 255, 225)
+                fx.set(8 - f, 15, puff); fx.set(7 - f, 14, puff)
+                fx.set(40 + f, 15, puff); fx.set(41 + f, 14, puff)
+
+        elif clip_name == "parachute_glide":
+            # Iconic billowing colorful parachute + gentle sinusoidal sway + clean cord attachment to paws!
+            sway_x = (-2, -1, 1, 2, 1, -1)[f]
+            bob_y = (0, -1, 0, 1, 0, -1)[f]
+            tilt = (-1, 0, 0, 1, 0, 0)[f]
+            draw_parachute_canopy(fx, pal, 24 + sway_x // 2, 2 + bob_y, 18.5, 11.5,
+                                  24 + sway_x, 33 + bob_y, fold_frac=0.0, cord_layer=bg)
+            draw_dangling_cat(cat, pal, 24 + sway_x, 26 + bob_y, f, happy=True, tilt_dx=tilt)
+            if f in (1, 4):
+                wx = 6 if f == 1 else 41
+                fx.line(wx, 24, wx, 29, hx("#FFFFFF", 160))
+
+        elif clip_name == "parachute_land":
+            # Paws touch ground; canopy neatly collapses & slips BEHIND the cat's left shoulder so face stays 100% clear!
+            fold = (0.18, 0.48, 0.78, 1.0)[f]
+            sx = (1.14, 1.06, 1.0, 1.0)[f]
+            sy = (0.84, 0.94, 1.0, 1.0)[f]
+            draw_shadow(bg, 24, 44, int(10 * sx))
+            if f < 3:
+                draw_parachute_canopy(bg, pal, 11 - f * 2, 14 + f * 7, 13.0, 8.5, 18, 34,
+                                      fold_frac=fold, draw_cords=(f == 0), cord_layer=bg)
+            draw_sitting_body(cat, pal, 24, GROUND_Y, squash_x=sx, squash_y=sy, tail_phase=f)
+            draw_head(cat, pal, 24, 26 + (2 if f == 0 else 0), eye_mode="happy" if f < 2 else "open", blush=(f < 2))
+            if f == 3:
+                draw_emote_sparkle(fx, 36, 20)
+
+        elif clip_name == "pounce_crouch":
+            # Low hunter crouch with dilated wide eyes & hilarious butt-wiggle!
+            wiggle_x = (-1, 1, -1, 1, -2, 2)[f]
+            draw_shadow(bg, 24, 44, 12)
+            draw_side_body(cat, pal, 21 + wiggle_x // 2, GROUND_Y, (-2, -1, 2, 3),
+                           body_h=5, body_w=17, bob_y=2, tail_wave=(f % 2) * 2 + 1,
+                           head_dx=9, head_dy=-6, eye_mode="wide")
+
+        elif clip_name == "icon_poke":
+            # Reaching out playfully to poke a desktop folder/icon with rising '?' & sparkle!
+            poke = f in (1, 2, 4)
+            draw_shadow(bg, 22, 44, 10)
+            draw_sitting_body(cat, pal, 20, GROUND_Y, tail_phase=f,
+                              raise_paw="forward" if poke else "right", lean_x=3 if poke else 1)
+            draw_head(cat, pal, 21 + (1 if poke else 0), 26, eye_mode="wide", look_dx=1)
+            if f in (0, 1, 2):
+                draw_emote_question(fx, 33, 12 - (f % 2))
+            if poke:
+                fx.set(34, 38, hx("#FFE066"))
+                fx.set(35, 36, hx("#FFE066"))
+                fx.set(35, 40, hx("#FFE066"))
+
+        elif clip_name == "peek_hide":
+            # Dedicated cute low peeking pose (wide curious eyes peering over tucked paws, NO double head!)
+            bob = 1 if f in (2, 3) else 0
+            ldx = (-1, -1, 0, 1, 1, 0)[f]
+            draw_shadow(bg, 24, 44, 11)
+            # Low peeking shoulders tucked behind paws
+            paw_col = pal["cream"] if pal["pattern"] in ("tabby", "tuxedo", "calico") else (pal["stripe"] if pal["pattern"] == "ragdoll" else pal["base"])
+            cat.ellipse(24, GROUND_Y - 3 + bob, 9.0, 4.0, pal["base"])
+            cat.ellipse(24, GROUND_Y - 2 + bob, 6.2, 2.5, pal["shade"])
+            draw_tail(cat, pal, [(15, GROUND_Y - 2), (11, GROUND_Y - 4 + (f % 2)), (12, GROUND_Y - 8 + (f % 2))])
+            draw_head(cat, pal, 24, 34 + bob, eye_mode="wide", look_dx=ldx,
+                      ear_tilt_l=1 if f == 4 else 0, ear_tilt_r=-1 if f == 1 else 0)
+            # Front paws gripping ledge right under chin
+            cat.rounded_box(18, GROUND_Y - 2, 21, GROUND_Y, paw_col, cut_corners=False)
+            cat.rounded_box(27, GROUND_Y - 2, 30, GROUND_Y, paw_col, cut_corners=False)
+            if f in (2, 3):
+                draw_emote_sparkle(fx, 36, 25)
+
+        elif clip_name == "loaf_sit":
+            br = 1 if f in (2, 3, 4) else 0
+            draw_shadow(bg, 24, 44, 12)
+            draw_loaf_cat(cat, pal, 24, GROUND_Y + 1, breathe=br, tail_wag=f,
+                          eye_mode="half" if f != 3 else "blink")
+
+        elif clip_name == "yawn":
+            draw_shadow(bg, 24, 44, 10)
+            draw_sitting_body(cat, pal, 24, GROUND_Y, tail_phase=f)
+            if f == 0:
+                draw_head(cat, pal, 24, 26, eye_mode="half")
+            elif f in (1, 2, 3):
+                draw_head(cat, pal, 24, 25, eye_mode="squint", mouth_open=True, ear_back=True, blush=True)
+            elif f == 4:
+                draw_head(cat, pal, 24, 26, eye_mode="blink", ear_back=True)
+            else:
+                draw_head(cat, pal, 24, 26, eye_mode="open")
+
+        elif clip_name == "roll_belly":
+            # Cozy chubby cat rolled happily onto its back waving pink-bean paws!
+            draw_shadow(bg, 24, 44, 12)
+            if f in (0, 7):
+                draw_loaf_cat(cat, pal, 24, GROUND_Y + 1, breathe=0, tail_wag=f, eye_mode="happy")
+            else:
+                roll_bob = (0, -1, 0, -1, 0, -1)[f - 1]
+                pat = pal["pattern"]
+                paw_col = pal["cream"] if pat in ("tabby", "tuxedo", "calico") else (pal["stripe"] if pat == "ragdoll" else pal["base"])
+                # Smooth plump supine body resting solidly on ground
+                cat.ellipse(26, 39 + roll_bob, 10.2, 5.4, pal["base"])
+                cat.ellipse(26, 41 + roll_bob, 9.0, 2.8, pal["shade"])
+                cat.ellipse(26, 36 + roll_bob, 6.8, 3.3, pal["belly"])
+                if pat == "calico":
+                    cat.ellipse(20, 39, 3.0, 2.6, pal["stripe"])
+                elif pat == "tabby":
+                    cat.rect(20, 39, 22, 41, pal["stripe"])
+                    cat.rect(31, 39, 33, 41, pal["stripe"])
+                # 4 cute raised waving paws with pink beans
+                w1 = f % 2
+                w2 = (f + 1) % 2
+                cat.rounded_box(20, 30 + w1, 22, 34 + w1, paw_col)
+                cat.set(21, 31 + w1, pal["paw_pad"])
+                cat.rounded_box(24, 32 + w2, 26, 35 + w2, paw_col)
+                cat.rounded_box(28, 30 + w2, 30, 34 + w2, paw_col)
+                cat.set(29, 31 + w2, pal["paw_pad"])
+                cat.rounded_box(32, 32 + w1, 34, 35 + w1, paw_col)
+                # Wagging tail at right
+                draw_tail(cat, pal, [(35, 39), (39, 36 + w1), (40, 32 + w2)])
+                # Cute happy head resting snug against left shoulder
+                draw_head(cat, pal, 15, 34 + roll_bob, eye_mode="happy", blush=True)
+                if f in (2, 4, 5):
+                    draw_emote_heart(fx, 34, 21 - (f % 2) * 2)
+
+        elif clip_name == "chase_butterfly":
+            # Looking up & batting playfully at a fluttering pixel butterfly — head firmly attached!
+            bf_x = (34, 36, 34, 31, 33, 35)[f]
+            bf_y = (17, 14, 11, 13, 16, 18)[f]
+            reach = f in (1, 2, 3)
+            draw_shadow(bg, 22, 44, 10)
+            draw_sitting_body(cat, pal, 22, GROUND_Y, tail_phase=f,
+                              raise_paw="right" if reach else None, lean_x=1 if reach else 0)
+            draw_head(cat, pal, 23, 26 - (1 if reach else 0), eye_mode="wide", look_dx=1, look_dy=-1)
+            draw_butterfly(fx, pal, bf_x, bf_y, wing_up=(f % 2 == 0))
+
+        elif clip_name == "eat_treat":
+            # Leaning down munching a pixel fish treat with sparkles!
+            munch = f % 2 == 1
+            draw_shadow(bg, 24, 44, 12)
+            draw_side_body(cat, pal, 20, GROUND_Y, (-2, -1, 2, 3), body_h=6, body_w=15,
+                           bob_y=1, tail_wave=(f % 3), head_dx=9, head_dy=-5 + (1 if munch else 0),
+                           eye_mode="happy", mouth="o" if munch else "w")
+            draw_fish_treat(fx, 35, 42, bitten=(f >= 3))
+            if munch:
+                draw_emote_sparkle(fx, 39, 34)
+                fx.set(33, 39, hx("#FFE699"))
+                fx.set(37, 40, hx("#FFE699"))
+
+        elif clip_name == "startle_hop":
+            # Startled arched-back boing with puffed tail & exclamation mark!
+            if f in (0, 4):
+                draw_shadow(bg, 24, 44, 11)
+                draw_side_body(cat, pal, 22, GROUND_Y, (-2, -1, 2, 3), body_h=6, arched_back=(f == 0),
+                               puffed_tail=True, head_dx=9, head_dy=-10, eye_mode="wide", mouth="o")
+            else:
+                lift = (8, 12, 6)[f - 1]
+                draw_shadow(bg, 24, 44, max(5, 10 - lift // 3))
+                draw_side_body(cat, pal, 22, GROUND_Y - lift, (-3, -2, 3, 4), (2, 1, 2, 1),
+                               body_h=6, body_w=16, arched_back=True, puffed_tail=True,
+                               head_dx=9, head_dy=-11, eye_mode="wide", mouth="o", ear_back=True)
+            if f in (0, 1, 2, 3):
+                draw_emote_bang(fx, 29, max(2, 11 - (f if f < 3 else 2) * 2))
+
+        # Apply crisp hue-shifted outline around the cat silhouette, then composite!
+        cat.apply_outline(ol)
+        out = Image.new("RGBA", (FW, FH), (0, 0, 0, 0))
+        out.alpha_composite(bg.img)
+        out.alpha_composite(cat.img)
+        out.alpha_composite(fx.img)
+        frames.append(out)
+
+    return frames
+
+
+def generate_coat(coat_key: str, sprites_root: Path) -> Tuple[Path, Path]:
+    pal = COATS[coat_key]
+    coat_dir = sprites_root / coat_key
+    coat_dir.mkdir(parents=True, exist_ok=True)
+
+    sheet = Image.new("RGBA", (FW * COLS, FH * ROWS), (0, 0, 0, 0))
+    manifest_clips = {}
+
+    for row_idx, (clip_name, frame_count, fps, loop) in enumerate(CLIPS):
+        frames = render_clip(clip_name, frame_count, pal)
+        for col_idx, frame_img in enumerate(frames):
+            sheet.paste(frame_img, (col_idx * FW, row_idx * FH))
+        manifest_clips[clip_name] = {
+            "row": row_idx,
+            "frames": frame_count,
+            "fps": fps,
+            "loop": loop,
+        }
+
+    sheet_path = coat_dir / "spritesheet.png"
+    manifest_path = coat_dir / "manifest.json"
+    sheet.save(sheet_path, "PNG")
+
+    manifest = {
+        "name": pal["name"],
+        "key": pal["key"],
+        "pixelArt": True,
+        "frameWidth": FW,
+        "frameHeight": FH,
+        "clips": manifest_clips,
+    }
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    return sheet_path, manifest_path
+
+
+def make_checker(w: int, h: int, cell: int = 8) -> Image.Image:
+    im = Image.new("RGBA", (w, h), (235, 238, 242, 255))
+    d = ImageDraw.Draw(im)
+    for y in range(0, h, cell):
+        for x in range(0, w, cell):
+            if ((x // cell) + (y // cell)) % 2 == 1:
+                d.rectangle([x, y, x + cell - 1, y + cell - 1], fill=(218, 223, 230, 255))
+    return im
+
+
+def build_contact_sheets(sprites_root: Path, artifact_dir: Path) -> Tuple[Path, Path]:
+    artifact_dir.mkdir(parents=True, exist_ok=True)
+    scale = 2
+    label_w = 150
+    cell_w, cell_h = FW * scale, FH * scale
+
+    # 1. All 29 rows for Mochi (2x zoom on checkerboard)
+    mochi_sheet = Image.open(sprites_root / "Mochi" / "spritesheet.png").convert("RGBA")
+    cw = label_w + COLS * cell_w + 8
+    ch = ROWS * cell_h + 16
+    all29 = make_checker(cw, ch, cell=12)
+    draw = ImageDraw.Draw(all29)
+    draw.rectangle([0, 0, label_w - 4, ch], fill=(32, 34, 42, 255))
+
+    for row_idx, (clip_name, frame_count, fps, loop) in enumerate(CLIPS):
+        y0 = 8 + row_idx * cell_h
+        draw.text((8, y0 + cell_h // 2 - 6), f"{row_idx:02d} {clip_name} ({frame_count}f)", fill=(240, 240, 245, 255))
+        for col_idx in range(frame_count):
+            crop = mochi_sheet.crop((col_idx * FW, row_idx * FH, (col_idx + 1) * FW, (row_idx + 1) * FH))
+            zoom = crop.resize((cell_w, cell_h), Image.NEAREST)
+            all29.alpha_composite(zoom, (label_w + col_idx * cell_w, y0))
+
+    p_all29 = artifact_dir / "contact_mochi_all29.png"
+    all29.save(p_all29, "PNG")
+
+    # 2. All 5 coats comparison across 8 signature poses (3x zoom)
+    s3 = 3
+    c3w, c3h = FW * s3, FH * s3
+    showcase_clips = [
+        ("idle_sit", 0),
+        ("walk", 1),
+        ("parachute_glide", 3),
+        ("pounce_crouch", 1),
+        ("icon_poke", 2),
+        ("roll_belly", 3),
+        ("eat_treat", 2),
+        ("chase_butterfly", 2),
+    ]
+    clip_to_row = {name: i for i, (name, _, _, _) in enumerate(CLIPS)}
+    coat_keys = ["Mochi", "Oreo", "Shadow", "Miso", "Snowball"]
+    lbl2 = 120
+    header_h = 34
+    comp_w = lbl2 + len(showcase_clips) * c3w + 8
+    comp_h = header_h + len(coat_keys) * c3h + 8
+    comp = make_checker(comp_w, comp_h, cell=16)
+    cd = ImageDraw.Draw(comp)
+    cd.rectangle([0, 0, comp_w, header_h], fill=(28, 30, 38, 255))
+    cd.rectangle([0, 0, lbl2 - 2, comp_h], fill=(28, 30, 38, 255))
+
+    for ci, (cname, _) in enumerate(showcase_clips):
+        cd.text((lbl2 + ci * c3w + 8, 11), cname, fill=(244, 178, 102, 255))
+
+    for ri, ck in enumerate(coat_keys):
+        y0 = header_h + ri * c3h
+        # Also test Shadow on a slightly darker checkerboard patch so dark-bg readability is visible!
+        cd.text((10, y0 + c3h // 2 - 6), ck, fill=(240, 242, 248, 255))
+        sheet = Image.open(sprites_root / ck / "spritesheet.png").convert("RGBA")
+        for ci, (cname, fidx) in enumerate(showcase_clips):
+            row = clip_to_row[cname]
+            crop = sheet.crop((fidx * FW, row * FH, (fidx + 1) * FW, (row + 1) * FH))
+            zoom = crop.resize((c3w, c3h), Image.NEAREST)
+            comp.alpha_composite(zoom, (lbl2 + ci * c3w, y0))
+
+    p_comp = artifact_dir / "contact_all_coats.png"
+    comp.save(p_comp, "PNG")
+    return p_all29, p_comp
+
+
+def main() -> None:
+    project_root = Path(__file__).resolve().parent.parent
+    sprites_root = project_root / "Assets" / "Sprites"
+    artifact_dir = Path(
+        os.environ.get(
+            "ARTIFACT_DIR",
+            r"C:\Users\Bassam\.gemini\antigravity\brain\3c498e54-8c25-40c3-8bc5-4d4235f2ca76",
+        )
+    )
+
+    for key in COATS:
+        sp, mp = generate_coat(key, sprites_root)
+        im = Image.open(sp)
+        print(f"Generated {key:8s}: {im.size[0]}x{im.size[1]} {im.mode}, {len(CLIPS)} clips -> {sp}")
+
+    p1, p2 = build_contact_sheets(sprites_root, artifact_dir)
+    print(f"Contact sheets saved:\n  {p1}\n  {p2}")
+
+
+if __name__ == "__main__":
+    main()

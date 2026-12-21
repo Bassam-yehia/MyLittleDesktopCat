@@ -1,0 +1,183 @@
+{
+  "name": "Snowball (Cream Ragdoll)",
+  "key": "Snowball",
+  "pixelArt": true,
+  "frameWidth": 48,
+  "frameHeight": 48,
+  "clips": {
+    "idle_sit": {
+      "row": 0,
+      "frames": 6,
+      "fps": 5.0,
+      "loop": true
+    },
+    "idle_blink": {
+      "row": 1,
+      "frames": 4,
+      "fps": 8.5,
+      "loop": false
+    },
+    "idle_ear_twitch": {
+      "row": 2,
+      "frames": 4,
+      "fps": 8.0,
+      "loop": false
+    },
+    "idle_look": {
+      "row": 3,
+      "frames": 5,
+      "fps": 3.8,
+      "loop": false
+    },
+    "walk": {
+      "row": 4,
+      "frames": 8,
+      "fps": 11.0,
+      "loop": true
+    },
+    "run": {
+      "row": 5,
+      "frames": 6,
+      "fps": 14.0,
+      "loop": true
+    },
+    "jump": {
+      "row": 6,
+      "frames": 5,
+      "fps": 10.5,
+      "loop": false
+    },
+    "land": {
+      "row": 7,
+      "frames": 4,
+      "fps": 12.0,
+      "loop": false
+    },
+    "fall": {
+      "row": 8,
+      "frames": 4,
+      "fps": 9.0,
+      "loop": true
+    },
+    "stretch": {
+      "row": 9,
+      "frames": 6,
+      "fps": 5.5,
+      "loop": false
+    },
+    "sleep_curl": {
+      "row": 10,
+      "frames": 4,
+      "fps": 6.5,
+      "loop": false
+    },
+    "sleep_loop": {
+      "row": 11,
+      "frames": 6,
+      "fps": 2.8,
+      "loop": true
+    },
+    "wake_stretch": {
+      "row": 12,
+      "frames": 6,
+      "fps": 5.0,
+      "loop": false
+    },
+    "paw_play": {
+      "row": 13,
+      "frames": 6,
+      "fps": 10.5,
+      "loop": true
+    },
+    "picked_up": {
+      "row": 14,
+      "frames": 4,
+      "fps": 7.5,
+      "loop": true
+    },
+    "petted_happy": {
+      "row": 15,
+      "frames": 6,
+      "fps": 7.0,
+      "loop": true
+    },
+    "sit_groom": {
+      "row": 16,
+      "frames": 6,
+      "fps": 6.0,
+      "loop": true
+    },
+    "parachute_open": {
+      "row": 17,
+      "frames": 4,
+      "fps": 11.0,
+      "loop": false
+    },
+    "parachute_glide": {
+      "row": 18,
+      "frames": 6,
+      "fps": 7.5,
+      "loop": true
+    },
+    "parachute_land": {
+      "row": 19,
+      "frames": 4,
+      "fps": 10.5,
+      "loop": false
+    },
+    "pounce_crouch": {
+      "row": 20,
+      "frames": 6,
+      "fps": 10.0,
+      "loop": true
+    },
+    "icon_poke": {
+      "row": 21,
+      "frames": 6,
+      "fps": 8.5,
+      "loop": true
+    },
+    "peek_hide": {
+      "row": 22,
+      "frames": 6,
+      "fps": 5.5,
+      "loop": true
+    },
+    "loaf_sit": {
+      "row": 23,
+      "frames": 6,
+      "fps": 4.0,
+      "loop": true
+    },
+    "yawn": {
+      "row": 24,
+      "frames": 6,
+      "fps": 5.5,
+      "loop": false
+    },
+    "roll_belly": {
+      "row": 25,
+      "frames": 8,
+      "fps": 7.5,
+      "loop": true
+    },
+    "chase_butterfly": {
+      "row": 26,
+      "frames": 6,
+      "fps": 9.0,
+      "loop": true
+    },
+    "eat_treat": {
+      "row": 27,
+      "frames": 6,
+      "fps": 7.5,
+      "loop": true
+    },
+    "startle_hop": {
+      "row": 28,
+      "frames": 5,
+      "fps": 11.0,
+      "loop": false
+    }
+  }
+}

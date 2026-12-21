@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\cat.ico</ApplicationIcon>
+    <AssemblyName>MyLittleDesktopCat</AssemblyName>
+    <RootNamespace>MyLittleDesktopCat</RootNamespace>
+    <Version>5.0.0</Version>
+    <Product>My Little Desktop Cat (Pixel Edition v5.0)</Product>
+    <Description>Lightweight pixel-art desktop companion with sleep/lid recovery, parachuting, folder/icon play, and 29 animations for Windows 10/11.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Content Include="Assets\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+    </Content>
+  </ItemGroup>
+
+</Project>
