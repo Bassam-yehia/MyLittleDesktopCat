@@ -29,10 +29,10 @@ A lightweight 48×48 pixel-art desktop cat companion for Windows 10/11 featuring
 
 ## Quick Start
 
-### Option 1: Download Prebuilt Windows App (No .NET Required)
+### Option 1: Download Prebuilt Windows App
 1. Download **`MyLittleDesktopCat-v5.0.0-win-x64.zip`** from the [Releases](https://github.com/Bassam-yehia/MyLittleDesktopCat/releases) page.
 2. Extract the zip (keep the `Assets` folder next to `MyLittleDesktopCat.exe`).
-3. Run **`MyLittleDesktopCat.exe`**.
+3. Run **`MyLittleDesktopCat.exe`** (requires Windows 10/11 and the free [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) — or run `build_release.bat` for a self-contained `.exe`).
 
 ### Option 2: Build From Source
 Requires the free [.NET 10 SDK](https://dotnet.microsoft.com/download) (or .NET 8 SDK).
