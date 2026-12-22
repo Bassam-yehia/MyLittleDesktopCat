@@ -21,7 +21,7 @@ namespace MyLittleDesktopCat.Core
 
     public enum TickRateMode
     {
-        Active30Fps,
+        Active60Fps,
         Calm12Fps,
         Sleep4Fps
     }
@@ -48,6 +48,8 @@ namespace MyLittleDesktopCat.Core
         private double _targetX;
         private bool _hasTarget;
         private double _paceFactor = 1.0;
+        private double _stridePhase;
+        private bool _stoppingToSit;
         private bool _wasUserIdleNapping;
         private bool _pendingWakeStretch;
         private double _wakeDelayTimer;
@@ -64,11 +66,17 @@ namespace MyLittleDesktopCat.Core
         // Desktop folder & icon interaction state
         private DesktopIconInfo? _targetIcon;
         private bool _pendingIconJump;
+        private bool _pendingAutoJump;
+        private double _pendingJumpVx;
+        private double _pendingJumpVy;
         private bool _pendingSleepAfterYawn;
 
         private const double BaseGravity = 1120.0;
-        private const double BaseWalkSpeed = 76.0;
-        private const double BaseRunSpeed = 164.0;
+        // Stride-locked speeds measured in sprite pixels (auto-scaled by CatSize / 48.0).
+        private const double WalkStrideSpritePx = 22.0;
+        private const double RunStrideSpritePx = 42.0;
+        private const double BaseWalkSpriteSpeed = 29.0;
+        private const double BaseRunSpriteSpeed = 84.0;
         private const double ParachuteTerminalVy = 78.0;
         private const double ParachuteSwayAmp = 38.0;
 
@@ -95,7 +103,7 @@ namespace MyLittleDesktopCat.Core
                     or PetState.IconPlay or PetState.PounceCrouch or PetState.EatTreat
                     || Math.Abs(Vx) > 1.0)
                 {
-                    return TickRateMode.Active30Fps;
+                    return TickRateMode.Active60Fps;
                 }
                 return TickRateMode.Calm12Fps;
             }
@@ -137,6 +145,8 @@ namespace MyLittleDesktopCat.Core
         {
             _pendingWakeStretch = false;
             _pendingSleepAfterYawn = false;
+            _pendingAutoJump = false;
+            _stoppingToSit = false;
             _droppedFromPickup = false;
             Vx = 0; Vy = 0; _hasTarget = false;
             State = PetState.Sleeping;
@@ -200,6 +210,8 @@ namespace MyLittleDesktopCat.Core
         {
             _pendingWakeStretch = false;
             _pendingSleepAfterYawn = false;
+            _pendingAutoJump = false;
+            _stoppingToSit = false;
             _wasUserIdleNapping = false;
             _hasTarget = false;
             _targetIcon = null;
@@ -244,6 +256,8 @@ namespace MyLittleDesktopCat.Core
 
             _startleCooldown = 20.0;
             _pendingSleepAfterYawn = false;
+            _pendingAutoJump = false;
+            _stoppingToSit = false;
             _wasUserIdleNapping = false;
             _hasTarget = false;
             FacingRight = !awayFromRight;
@@ -256,6 +270,8 @@ namespace MyLittleDesktopCat.Core
         {
             _pendingWakeStretch = false;
             _pendingSleepAfterYawn = false;
+            _pendingAutoJump = false;
+            _stoppingToSit = false;
             _wasUserIdleNapping = false;
             X = targetX;
             Y = targetY;
@@ -270,6 +286,8 @@ namespace MyLittleDesktopCat.Core
         {
             _pendingWakeStretch = false;
             _pendingSleepAfterYawn = false;
+            _pendingAutoJump = false;
+            _stoppingToSit = false;
             _wasUserIdleNapping = false;
             _hasTarget = false;
             _targetIcon = null;
@@ -313,15 +331,17 @@ namespace MyLittleDesktopCat.Core
 
             UpdateNeeds(dt, settings);
 
-            double animDt = dt;
-            if (State is PetState.Walk or PetState.InvestigateIcon or PetState.Run or PetState.ChaseCursor)
-            {
-                double refSpd = ((State is PetState.Run or PetState.ChaseCursor) ? BaseRunSpeed : BaseWalkSpeed) * dpi;
-                animDt = dt * Math.Clamp(Math.Abs(Vx) / Math.Max(1.0, refSpd), 0.45, 1.4);
-            }
-            _animator.Update(animDt);
+            double spriteScale = Math.Max(1.0, world.CatSize / 48.0);
+            PetState stateBefore = State;
+            bool isLocomotion = stateBefore is PetState.Walk or PetState.InvestigateIcon
+                or PetState.Run or PetState.ChaseCursor;
+
+            if (!isLocomotion)
+                _animator.Update(dt);
 
             if (State == PetState.PickedUp) return;
+
+            double prevX = X;
 
             double floorY = FindSupportingSurfaceY(world, settings.SitOnWindows, settings.InteractWithDesktopIcons,
                 out bool onWindowLedge, out bool onIconPerch);
@@ -368,9 +388,9 @@ namespace MyLittleDesktopCat.Core
                     break;
                 case PetState.IdleSit: UpdateIdle(dt, world, settings, floorY, onWindowLedge || onIconPerch, dpi); break;
                 case PetState.Walk:
-                case PetState.Run: UpdateLocomotion(dt, world, settings, floorY, onWindowLedge, onIconPerch, dpi); break;
-                case PetState.ChaseCursor: UpdateChaseCursor(dt, world, settings, floorY, dpi); break;
-                case PetState.InvestigateIcon: UpdateInvestigateIcon(dt, world, settings, floorY, dpi); break;
+                case PetState.Run: UpdateLocomotion(dt, world, settings, floorY, onWindowLedge, onIconPerch, dpi, spriteScale); break;
+                case PetState.ChaseCursor: UpdateChaseCursor(dt, world, settings, floorY, dpi, spriteScale); break;
+                case PetState.InvestigateIcon: UpdateInvestigateIcon(dt, world, settings, floorY, dpi, spriteScale); break;
                 case PetState.PounceCrouch: UpdatePounceCrouch(dt, world, settings, floorY, dpi); break;
                 case PetState.IconPlay:
                 case PetState.PeekHide:
@@ -433,13 +453,40 @@ namespace MyLittleDesktopCat.Core
             }
 
             ClampToMonitors(world, settings.AllowMultiMonitor);
+
+            // Distance-driven stride locking eliminates foot-skating / moonwalking completely.
+            if (isLocomotion)
+            {
+                if (State is PetState.Walk or PetState.InvestigateIcon)
+                {
+                    double movedX = Math.Abs(X - prevX);
+                    double stridePx = WalkStrideSpritePx * spriteScale;
+                    double cycles = movedX / Math.Max(1.0, stridePx);
+                    _stridePhase = (_stridePhase + cycles) % 1.0;
+                    double clipDur = _animator.CurrentClipFrameCount / Math.Max(0.5, _animator.CurrentClipFps);
+                    _animator.Update(cycles * clipDur);
+                }
+                else if (State is PetState.Run or PetState.ChaseCursor)
+                {
+                    double movedX = Math.Abs(X - prevX);
+                    double stridePx = RunStrideSpritePx * spriteScale;
+                    double cycles = movedX / Math.Max(1.0, stridePx);
+                    _stridePhase = (_stridePhase + cycles) % 1.0;
+                    double clipDur = _animator.CurrentClipFrameCount / Math.Max(0.5, _animator.CurrentClipFps);
+                    _animator.Update(Math.Max(cycles * clipDur, dt * 0.25));
+                }
+                else
+                {
+                    _animator.Update(dt);
+                }
+            }
         }
 
         private void SmoothBrake(double dt)
         {
-            if (Math.Abs(Vx) > 0.5)
+            if (Math.Abs(Vx) > 2.0)
             {
-                Vx = ExpLerp(Vx, 0.0, 9.0, dt);
+                Vx = ExpLerp(Vx, 0.0, 15.0, dt);
                 X += Vx * dt;
             }
             else
@@ -631,6 +678,15 @@ namespace MyLittleDesktopCat.Core
                     EnterState(PetState.Land, 0.36);
                     return;
                 }
+
+                // Transition to fall only on steep long drops (e.g. off a high ledge), never on short hops.
+                double nearestBelow = FindNearestSurfaceBelow(world, Y, settings.SitOnWindows, settings.InteractWithDesktopIcons);
+                if (Vy > 180.0 * dpi && (nearestBelow - Y) > 80.0 * dpi)
+                {
+                    Y = nextY;
+                    EnterState(PetState.Falling, 10.0);
+                    return;
+                }
             }
             Y = nextY;
         }
@@ -689,40 +745,122 @@ namespace MyLittleDesktopCat.Core
         }
 
         private void UpdateLocomotion(double dt, WorldSnapshot world, CatSettings settings, double floorY,
-            bool onWindowLedge, bool onIconPerch, double dpi)
+            bool onWindowLedge, bool onIconPerch, double dpi, double spriteScale)
         {
             Y = ExpLerp(Y, floorY, 16.0, dt);
 
-            double maxSpeed = (State == PetState.Run ? BaseRunSpeed : BaseWalkSpeed) * dpi * settings.SpeedMultiplier * _paceFactor;
-            double targetVx = (FacingRight ? 1.0 : -1.0) * maxSpeed;
-
-            if (_hasTarget)
+            // Smoothly step down Run -> Walk instead of snapping directly from gallop to sitting.
+            if (State == PetState.Run && (_stateTimer >= _stateDuration
+                || (_hasTarget && Math.Abs(_targetX - X) <= 95.0 * spriteScale)))
             {
-                double diff = _targetX - X;
-                double absDiff = Math.Abs(diff);
-                if (absDiff <= 6.0 * dpi)
-                {
-                    _hasTarget = false;
-                    EnterState(PetState.IdleSit, NextRange(2.2, 5.0));
-                    return;
-                }
-                double slow = Math.Clamp(absDiff / (75.0 * dpi), 0.25, 1.0);
-                double dir = Math.Sign(diff);
-                FacingRight = dir >= 0;
-                targetVx = dir * maxSpeed * slow;
+                State = PetState.Walk;
+                _animator.Play("walk");
+                _stateTimer = 0;
+                _stateDuration = 1.4;
+                _stoppingToSit = !_hasTarget;
             }
 
-            Vx = ExpLerp(Vx, targetVx, State == PetState.Run ? 6.5 : 5.2, dt);
-            X += Vx * dt;
+            if (State == PetState.Walk)
+            {
+                if (!_stoppingToSit && _stateTimer >= _stateDuration)
+                {
+                    _stoppingToSit = true;
+                    _hasTarget = false;
+                }
 
+                if (_stoppingToSit)
+                {
+                    Vx = ExpLerp(Vx, 0.0, 7.5, dt);
+                    X += Vx * dt;
+                    if (Math.Abs(Vx) < 7.0 * spriteScale)
+                    {
+                        Vx = 0;
+                        _stoppingToSit = false;
+                        if (Needs.Energy < 0.25 && _rng.NextDouble() < 0.55)
+                        {
+                            _pendingSleepAfterYawn = true;
+                            EnterState(PetState.Yawn, 1.15);
+                        }
+                        else
+                        {
+                            EnterState(PetState.IdleSit, NextRange(2.2, 5.4));
+                        }
+                        return;
+                    }
+                }
+                else
+                {
+                    double maxSpeed = BaseWalkSpriteSpeed * spriteScale * settings.SpeedMultiplier * _paceFactor;
+                    double targetVx = (FacingRight ? 1.0 : -1.0) * maxSpeed;
+                    double absDiff = double.MaxValue;
+
+                    if (_hasTarget)
+                    {
+                        double diff = _targetX - X;
+                        absDiff = Math.Abs(diff);
+                        if (absDiff <= 3.5 * spriteScale)
+                        {
+                            Vx = 0;
+                            _hasTarget = false;
+                            EnterState(PetState.IdleSit, NextRange(2.2, 5.0));
+                            return;
+                        }
+                        double slow = Math.Clamp(absDiff / (42.0 * spriteScale), 0.16, 1.0);
+                        double dir = Math.Sign(diff);
+                        FacingRight = dir >= 0;
+                        targetVx = dir * maxSpeed * slow;
+                    }
+
+                    if (absDiff > 30.0 * spriteScale)
+                        targetVx *= 1.0 + 0.08 * Math.Sin(_stridePhase * 2.0 * Math.PI);
+
+                    double prevDiffSign = _hasTarget ? Math.Sign(_targetX - X) : 0;
+                    Vx = ExpLerp(Vx, targetVx, 4.8, dt);
+                    X += Vx * dt;
+                    if (_hasTarget && Math.Sign(_targetX - X) != prevDiffSign && Math.Abs(_targetX - X) < 20.0 * spriteScale)
+                    {
+                        X = _targetX;
+                        Vx = 0;
+                        _hasTarget = false;
+                        EnterState(PetState.IdleSit, NextRange(2.2, 5.0));
+                        return;
+                    }
+                }
+            }
+            else
+            {
+                double maxSpeed = BaseRunSpriteSpeed * spriteScale * settings.SpeedMultiplier * _paceFactor;
+                double targetVx = (FacingRight ? 1.0 : -1.0) * maxSpeed;
+                if (_hasTarget)
+                {
+                    double diff = _targetX - X;
+                    double dir = Math.Sign(diff);
+                    FacingRight = dir >= 0;
+                    targetVx = dir * maxSpeed;
+                }
+                Vx = ExpLerp(Vx, targetVx, 6.0, dt);
+                X += Vx * dt;
+            }
+
+            // Curious edge pause instead of instant Pong-bounce
             Rect bounds = settings.AllowMultiMonitor ? world.CombinedWorkArea : world.ActiveWorkArea;
             if (X <= bounds.Left + 4)
             {
-                X = bounds.Left + 4; Vx = 0; FacingRight = true; _hasTarget = false;
+                X = bounds.Left + 4;
+                Vx = 0; _hasTarget = false; _stoppingToSit = false;
+                FacingRight = true;
+                EnterState(PetState.IdleSit, NextRange(0.65, 1.35));
+                _animator.Play("idle_look", true);
+                return;
             }
-            else if (X + world.CatSize >= bounds.Right - 4)
+            if (X + world.CatSize >= bounds.Right - 4)
             {
-                X = bounds.Right - world.CatSize - 4; Vx = 0; FacingRight = false; _hasTarget = false;
+                X = bounds.Right - world.CatSize - 4;
+                Vx = 0; _hasTarget = false; _stoppingToSit = false;
+                FacingRight = false;
+                EnterState(PetState.IdleSit, NextRange(0.65, 1.35));
+                _animator.Play("idle_look", true);
+                return;
             }
 
             if (onWindowLedge && TryGetCurrentWindowLedge(world, out Rect ledge))
@@ -731,9 +869,13 @@ namespace MyLittleDesktopCat.Core
                 {
                     if (_rng.NextDouble() < 0.62)
                     {
-                        FacingRight = X < ledge.Left + 4;
+                        bool hitLeft = X < ledge.Left + 4;
                         X = Math.Clamp(X, ledge.Left + 4, Math.Max(ledge.Left + 4, ledge.Right - world.CatSize - 4));
-                        Vx = 0; _hasTarget = false;
+                        Vx = 0; _hasTarget = false; _stoppingToSit = false;
+                        FacingRight = hitLeft;
+                        EnterState(PetState.IdleSit, NextRange(0.65, 1.35));
+                        _animator.Play("idle_look", true);
+                        return;
                     }
                     else
                     {
@@ -760,22 +902,9 @@ namespace MyLittleDesktopCat.Core
                 EnterState(PetState.Jump, 3.0);
                 return;
             }
-
-            if (_stateTimer >= _stateDuration)
-            {
-                if (Needs.Energy < 0.25 && _rng.NextDouble() < 0.55)
-                {
-                    _pendingSleepAfterYawn = true;
-                    EnterState(PetState.Yawn, 1.15);
-                }
-                else
-                {
-                    EnterState(PetState.IdleSit, NextRange(2.2, 5.4));
-                }
-            }
         }
 
-        private void UpdateChaseCursor(double dt, WorldSnapshot world, CatSettings settings, double floorY, double dpi)
+        private void UpdateChaseCursor(double dt, WorldSnapshot world, CatSettings settings, double floorY, double dpi, double spriteScale)
         {
             Y = ExpLerp(Y, floorY, 16.0, dt);
             double diffX = world.CursorPosition.X - (X + world.CatSize * 0.5);
@@ -784,6 +913,7 @@ namespace MyLittleDesktopCat.Core
 
             if (absDiffX < 32 * dpi && Math.Abs(diffY) < 90 * dpi)
             {
+                Vx = 0;
                 FacingRight = diffX >= 0;
                 _cursorChaseCooldown = NextRange(6.0, 12.0);
                 _pawPlayRemaining = NextRange(1.4, 2.6);
@@ -794,23 +924,28 @@ namespace MyLittleDesktopCat.Core
             if (_stateTimer >= _stateDuration || Math.Abs(diffY) > 260 * dpi)
             {
                 _cursorChaseCooldown = NextRange(5.0, 10.0);
-                EnterState(PetState.IdleSit, NextRange(2.0, 4.0));
+                State = PetState.Walk;
+                _animator.Play("walk");
+                _stateTimer = 0;
+                _stateDuration = 1.0;
+                _stoppingToSit = true;
                 return;
             }
 
             FacingRight = diffX >= 0;
-            double slow = Math.Clamp(absDiffX / (80.0 * dpi), 0.35, 1.0);
-            double targetVx = Math.Sign(diffX) * BaseRunSpeed * 0.92 * dpi * settings.SpeedMultiplier * slow;
-            Vx = ExpLerp(Vx, targetVx, 7.0, dt);
+            double slow = Math.Clamp(absDiffX / (60.0 * spriteScale), 0.30, 1.0);
+            double targetVx = Math.Sign(diffX) * BaseRunSpriteSpeed * 0.92 * spriteScale * settings.SpeedMultiplier * slow;
+            Vx = ExpLerp(Vx, targetVx, 6.0, dt);
             X += Vx * dt;
         }
 
-        private void UpdateInvestigateIcon(double dt, WorldSnapshot world, CatSettings settings, double floorY, double dpi)
+        private void UpdateInvestigateIcon(double dt, WorldSnapshot world, CatSettings settings, double floorY, double dpi, double spriteScale)
         {
             Y = ExpLerp(Y, floorY, 16.0, dt);
 
             if (!_targetIcon.HasValue)
             {
+                Vx = 0;
                 EnterState(PetState.IdleSit, 2.0);
                 return;
             }
@@ -824,6 +959,7 @@ namespace MyLittleDesktopCat.Core
             // Close enough horizontally to interact or leap onto the folder/icon!
             if (absDiffX <= 62 * dpi)
             {
+                Vx = 0;
                 FacingRight = diffX >= 0;
                 _hasTarget = false;
 
@@ -843,14 +979,20 @@ namespace MyLittleDesktopCat.Core
             {
                 _iconPlayCooldown = NextRange(8.0, 16.0);
                 _targetIcon = null;
-                EnterState(PetState.IdleSit, NextRange(2.0, 4.0));
+                State = PetState.Walk;
+                _animator.Play("walk");
+                _stateTimer = 0;
+                _stateDuration = 1.0;
+                _stoppingToSit = true;
                 return;
             }
 
             FacingRight = diffX >= 0;
-            double slow = Math.Clamp(absDiffX / (80.0 * dpi), 0.28, 1.0);
-            double targetVx = Math.Sign(diffX) * BaseWalkSpeed * 1.15 * dpi * settings.SpeedMultiplier * slow;
-            Vx = ExpLerp(Vx, targetVx, 5.2, dt);
+            double slow = Math.Clamp(absDiffX / (42.0 * spriteScale), 0.22, 1.0);
+            double targetVx = Math.Sign(diffX) * BaseWalkSpriteSpeed * 1.12 * spriteScale * settings.SpeedMultiplier * slow;
+            if (absDiffX > 30.0 * spriteScale)
+                targetVx *= 1.0 + 0.08 * Math.Sin(_stridePhase * 2.0 * Math.PI);
+            Vx = ExpLerp(Vx, targetVx, 4.8, dt);
             X += Vx * dt;
         }
 
@@ -860,6 +1002,15 @@ namespace MyLittleDesktopCat.Core
             Y = ExpLerp(Y, floorY, 16.0, dt);
 
             if (_stateTimer < _stateDuration) return;
+
+            if (_pendingAutoJump)
+            {
+                _pendingAutoJump = false;
+                Vx = _pendingJumpVx;
+                Vy = _pendingJumpVy;
+                EnterState(PetState.Jump, 2.5);
+                return;
+            }
 
             if (_pendingIconJump && _targetIcon.HasValue)
             {
@@ -885,6 +1036,7 @@ namespace MyLittleDesktopCat.Core
 
         private void StartIconPlayBehavior()
         {
+            Vx = 0;
             _iconPlayCooldown = NextRange(12.0, 24.0);
             _targetIcon = null;
             double roll = _rng.NextDouble();
@@ -959,17 +1111,20 @@ namespace MyLittleDesktopCat.Core
             }
             if ((roll -= jumpWeight) < 0)
             {
+                Vx = 0;
+                _pendingAutoJump = true;
                 if (settings.SitOnWindows && TryFindNearbyWindowLedgeToJump(world, dpi, out double lx, out double ly))
                 {
                     FacingRight = lx >= X;
-                    Vx = Math.Clamp((lx - X) * 1.4, -180 * dpi, 180 * dpi);
-                    Vy = -Math.Clamp(Math.Sqrt(2 * BaseGravity * dpi * Math.Max(40 * dpi, (Y - ly) + 35 * dpi)), 260 * dpi, 560 * dpi);
-                    EnterState(PetState.Jump, 2.5);
-                    return;
+                    _pendingJumpVx = Math.Clamp((lx - X) * 1.4, -180 * dpi, 180 * dpi);
+                    _pendingJumpVy = -Math.Clamp(Math.Sqrt(2 * BaseGravity * dpi * Math.Max(40 * dpi, (Y - ly) + 35 * dpi)), 260 * dpi, 560 * dpi);
                 }
-                Vx = (FacingRight ? 1 : -1) * NextRange(65, 120) * dpi;
-                Vy = -NextRange(220, 310) * dpi;
-                EnterState(PetState.Jump, 2.0);
+                else
+                {
+                    _pendingJumpVx = (FacingRight ? 1 : -1) * NextRange(65, 120) * dpi;
+                    _pendingJumpVy = -NextRange(220, 310) * dpi;
+                }
+                EnterState(PetState.PounceCrouch, NextRange(0.28, 0.40));
                 return;
             }
             if ((roll -= runWeight) < 0)

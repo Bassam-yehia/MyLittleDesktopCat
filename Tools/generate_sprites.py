@@ -214,9 +214,9 @@ CLIPS: List[Tuple[str, int, float, bool]] = [
     ("idle_blink",      4,  8.5, False),  # 1
     ("idle_ear_twitch", 4,  8.0, False),  # 2
     ("idle_look",       5,  3.8, False),  # 3
-    ("walk",            8, 11.0, True),   # 4
-    ("run",             6, 14.0, True),   # 5
-    ("jump",            5, 10.5, False),  # 6
+    ("walk",            8, 10.5, True),   # 4
+    ("run",             6, 12.5, True),   # 5
+    ("jump",            5, 11.0, False),  # 6
     ("land",            4, 12.0, False),  # 7
     ("fall",            4,  9.0, True),   # 8
     ("stretch",         6,  5.5, False),  # 9
@@ -433,6 +433,81 @@ def draw_ears(c: Canvas, pal: Dict, lx: int, ly: int, rx: int, ry: int,
                 c.set(x1 - 2, y, ear_in)
 
 
+def draw_ears_profile(
+    c: Canvas,
+    pal: Dict,
+    cx: int,
+    cy: int,
+    ear_tilt_l: int = 0,
+    ear_tilt_r: int = 0,
+    ear_back: bool = False,
+) -> None:
+    """
+    Draws perspective-offset 3/4 profile ears facing right:
+    - Far ear (front-right): tucked slightly smaller and darker behind forehead.
+    - Near ear (back-left): fuller with crisp 2-tone pink inner ear.
+    """
+    pat = pal["pattern"]
+    base = pal["base"]
+    shade = pal["shade"]
+    hi = pal["hi"]
+    ear_in = pal["ear_in"]
+    ear_in_dk = pal["ear_in_dk"]
+
+    near_col = base
+    far_col = shade if pat != "calico" else pal["patch_dk"]
+    if pat == "calico":
+        near_col = pal["stripe"]
+    elif pat == "ragdoll":
+        near_col = pal["stripe"]
+        far_col = pal["stripe"]
+    elif pat == "solid":
+        far_col = shade
+
+    # Far ear (front-right, slightly tucked & shorter for 3/4 depth)
+    far_h = 3 if ear_back else 4
+    far_base_x = cx + 2
+    far_base_y = cy - 4
+    for row in range(far_h):
+        y = far_base_y - row
+        x_shift = (-1 if ear_back else 0) + (ear_tilt_r if row >= 2 else 0)
+        w = max(1, 4 - row)
+        x0 = far_base_x + x_shift
+        for i in range(w):
+            col = far_col
+            if row == 0 and pat == "solid":
+                col = base
+            c.set(x0 + i, y, col)
+        if row == 1 and w >= 3:
+            c.set(x0 + 1, y, ear_in_dk)
+
+    # Near ear (back-left, fuller and angled forward-upward, or tilted back)
+    near_h = 4 if ear_back else 5
+    near_base_x = cx - 6
+    near_base_y = cy - 4
+    for row in range(near_h):
+        y = near_base_y - row
+        tilt = -1 if ear_back else (1 if row >= 3 else 0)
+        x_shift = (tilt - ear_tilt_l) if ear_back else (tilt + (-ear_tilt_l if row >= 3 else 0))
+        w = max(1, 5 - row)
+        if row == near_h - 1:
+            w = 1
+        x0 = near_base_x + x_shift
+        for i in range(w):
+            col = near_col
+            if pat == "solid" and i == 0 and row >= 1:
+                col = hi
+            elif i == 0 and row >= 1 and pat != "calico":
+                col = hi if pat != "ragdoll" else near_col
+            elif i == w - 1 and row < 3 and pat != "solid":
+                col = shade if pat not in ("calico", "ragdoll") else near_col
+            c.set(x0 + i, y, col)
+        if row in (1, 2) and w >= 3:
+            c.set(x0 + 1, y, ear_in if row == 1 else ear_in_dk)
+            if row == 1 and w >= 4:
+                c.set(x0 + 2, y, ear_in)
+
+
 def draw_head(
     c: Canvas,
     pal: Dict,
@@ -450,7 +525,7 @@ def draw_head(
     ear_back: bool = False,
 ) -> None:
     """
-    Draws a charming 18x13 (front/3q) or 16x12 (profile) chibi cat head centered at (cx, cy).
+    Draws a charming 18x13 (front/3q) or sculpted 3/4 side-walking cat head centered at (cx, cy).
     """
     pat = pal["pattern"]
     base = pal["base"]
@@ -464,12 +539,180 @@ def draw_head(
     iris_hi = pal["iris_hi"]
     white = (255, 255, 255, 255)
 
-    rx = 8.4 if not profile else 7.6
-    ry = 6.2 if not profile else 5.8
+    if profile:
+        # 3/4 side-walking head facing right: sculpted cranium + soft projecting muzzle
+        rx, ry = 7.1, 5.7
+        draw_ears_profile(c, pal, cx, cy, ear_tilt_l=ear_tilt_l, ear_tilt_r=ear_tilt_r, ear_back=ear_back)
+
+        head_mask = set()
+        for y in range(cy - 6, cy + 7):
+            for x in range(cx - 8, cx + 10):
+                dx = (x - cx) / rx
+                dy = (y - cy) / ry
+                in_cranium = (dx * dx + dy * dy <= 1.0)
+                sdx = (x - (cx + 5.2)) / 2.9
+                sdy = (y - (cy + 2.5)) / 2.1
+                in_snout = (sdx * sdx + sdy * sdy <= 1.0) and (y >= cy + 1) and (y <= cy + 4)
+                if in_cranium or in_snout:
+                    head_mask.add((x, y))
+                    col = base
+                    if dy < -0.52 and in_cranium:
+                        col = hi
+                    elif (dy > 0.56 and in_cranium) or (dx < -0.62 and dy > -0.1):
+                        col = shade
+                    elif in_snout and y == cy + 4 and x >= cx + 5:
+                        col = shade
+                    c.set(x, y, col)
+
+        # Soft near-cheek fluff on back-left cheek only (no symmetric bump on snout side)
+        cheek_col = shade if pat not in ("calico", "ragdoll") else base
+        c.set(cx - 7, cy + 1, cheek_col)
+        c.set(cx - 7, cy + 2, shade if pat != "calico" else base)
+        head_mask.add((cx - 7, cy + 1))
+        head_mask.add((cx - 7, cy + 2))
+
+        def fill_masked_ellipse(ecx: float, ecy: float, erx: float, ery: float, col: RGBA) -> None:
+            for y in range(int(math.floor(ecy - ery)) - 1, int(math.ceil(ecy + ery)) + 2):
+                for x in range(int(math.floor(ecx - erx)) - 1, int(math.ceil(ecx + erx)) + 2):
+                    if (x, y) in head_mask:
+                        if ((x - ecx) / erx) ** 2 + ((y - ecy) / ery) ** 2 <= 1.0:
+                            c.set(x, y, col)
+
+        # Coat-accurate 3/4 markings (clipped cleanly inside head_mask)
+        if pat == "tabby":
+            # Forehead M shifted toward brow
+            for mx in (cx - 1, cx + 1, cx + 3):
+                for my in (cy - 5, cy - 4):
+                    if (mx, my) in head_mask:
+                        c.set(mx, my, stripe)
+            for mx in (cx, cx + 2):
+                if (mx, cy - 3) in head_mask:
+                    c.set(mx, cy - 3, stripe)
+            # Near cheek stripes only
+            if (cx - 6, cy + 1) in head_mask:
+                c.set(cx - 6, cy + 1, stripe)
+            if (cx - 5, cy + 2) in head_mask:
+                c.set(cx - 5, cy + 2, stripe)
+            fill_masked_ellipse(cx + 4.3, cy + 3.0, 3.6, 2.1, cream)
+        elif pat == "tuxedo":
+            fill_masked_ellipse(cx + 4.3, cy + 3.0, 3.6, 2.1, cream)
+            for y in range(cy, cy + 3):
+                for x in range(cx + 3, cx + 5):
+                    if (x, y) in head_mask:
+                        c.set(x, y, cream)
+            if (cx + 3, cy - 1) in head_mask:
+                c.set(cx + 3, cy - 1, cream)
+        elif pat == "solid":
+            # Moonlight rim along top-left crown for crisp dark-background contrast
+            for x in range(cx - 4, cx + 2):
+                if (x, cy - 5) in head_mask:
+                    c.set(x, cy - 5, hi)
+            for x in range(cx - 5, cx - 1):
+                if (x, cy - 4) in head_mask:
+                    c.set(x, cy - 4, hi)
+        elif pat == "calico":
+            for (x, y) in head_mask:
+                if x <= cx and y <= cy and (x + y < cx + cy - 2):
+                    c.set(x, y, stripe)
+                elif x >= cx + 2 and y <= cy - 1 and (x - cx) + (cy - y) > 4:
+                    c.set(x, y, pal["patch_dk"])
+            fill_masked_ellipse(cx + 4.3, cy + 3.0, 3.5, 2.0, pal["belly"])
+        elif pat == "ragdoll":
+            fill_masked_ellipse(cx + 3.2, cy + 1.1, 4.3, 2.3, pal["cream_shade"])
+            for x in range(cx - 4, cx - 1):
+                if (x, cy - 4) in head_mask:
+                    c.set(x, cy - 4, hi)
+            fill_masked_ellipse(cx + 4.3, cy + 3.0, 3.3, 2.0, pal["belly"])
+
+        # Expressive 3/4 eyes: full near eye (3px wide) + foreshortened far eye (2px wide)
+        ey = cy + look_dy
+        nx_eye = cx + 1  # near eye spans cx .. cx+2
+        fx_eye = cx + 5  # far eye spans cx+5 .. cx+6
+
+        if eye_mode == "open":
+            c.rect(nx_eye - 1, ey - 1, nx_eye + 1, ey + 1, eye_col)
+            c.set(nx_eye - 1, ey + 1, iris)
+            c.set(nx_eye, ey + 1, iris)
+            c.set(nx_eye + 1, ey + 1, iris_hi)
+            c.set(nx_eye - 1, ey - 1, white)
+
+            c.rect(fx_eye, ey - 1, fx_eye + 1, ey + 1, eye_col)
+            c.set(fx_eye, ey + 1, iris)
+            c.set(fx_eye + 1, ey + 1, iris_hi)
+            c.set(fx_eye, ey - 1, white)
+        elif eye_mode == "wide":
+            c.rect(nx_eye - 1, ey - 2, nx_eye + 1, ey + 1, eye_col)
+            c.set(nx_eye - 1, ey + 1, iris)
+            c.set(nx_eye, ey + 1, iris)
+            c.set(nx_eye + 1, ey + 1, iris_hi)
+            c.set(nx_eye - 1, ey - 1, white)
+            c.set(nx_eye + 1, ey - 2, white)
+
+            c.rect(fx_eye, ey - 2, fx_eye + 1, ey + 1, eye_col)
+            c.set(fx_eye, ey + 1, iris)
+            c.set(fx_eye + 1, ey + 1, iris_hi)
+            c.set(fx_eye, ey - 1, white)
+        elif eye_mode == "half":
+            c.rect(nx_eye - 1, ey, nx_eye + 1, ey + 1, eye_col)
+            c.set(nx_eye, ey + 1, iris)
+            c.line(nx_eye - 1, ey - 1, nx_eye + 1, ey - 1, pal["outline"])
+            c.set(nx_eye - 1, ey, white)
+
+            c.rect(fx_eye, ey, fx_eye + 1, ey + 1, eye_col)
+            c.set(fx_eye, ey + 1, iris)
+            c.line(fx_eye, ey - 1, fx_eye + 1, ey - 1, pal["outline"])
+            c.set(fx_eye, ey, white)
+        elif eye_mode == "blink":
+            c.line(nx_eye - 1, ey + 1, nx_eye + 1, ey + 1, pal["outline"])
+            c.line(fx_eye, ey + 1, fx_eye + 1, ey + 1, pal["outline"])
+        elif eye_mode == "happy":
+            c.set(nx_eye - 1, ey + 1, pal["outline"])
+            c.set(nx_eye, ey, pal["outline"])
+            c.set(nx_eye + 1, ey + 1, pal["outline"])
+            c.set(fx_eye, ey, pal["outline"])
+            c.set(fx_eye + 1, ey + 1, pal["outline"])
+        elif eye_mode == "sleep":
+            c.set(nx_eye - 1, ey, pal["outline"])
+            c.set(nx_eye, ey + 1, pal["outline"])
+            c.set(nx_eye + 1, ey, pal["outline"])
+            c.set(fx_eye, ey + 1, pal["outline"])
+            c.set(fx_eye + 1, ey, pal["outline"])
+        elif eye_mode == "squint":
+            c.set(nx_eye - 1, ey - 1, pal["outline"])
+            c.set(nx_eye, ey, pal["outline"])
+            c.set(nx_eye - 1, ey + 1, pal["outline"])
+            c.set(fx_eye + 1, ey - 1, pal["outline"])
+            c.set(fx_eye, ey, pal["outline"])
+            c.set(fx_eye + 1, ey + 1, pal["outline"])
+
+        # Soft cheek blush
+        if blush:
+            c.set(cx - 1, cy + 2, pal["blush"])
+            c.set(cx, cy + 2, pal["blush"])
+
+        # Pink nose at snout tip + gentle upturned smile (never a frown)
+        ny = cy + 2
+        c.set(cx + 4, ny, nose)
+        c.set(cx + 5, ny, nose)
+        if mouth_open:
+            c.rect(cx + 3, ny + 1, cx + 5, ny + 2, hx("#6B2434"))
+            c.set(cx + 4, ny + 2, hx("#F2798F"))
+            c.set(cx + 3, ny + 1, white)
+        elif facing_mouth == "w":
+            c.set(cx + 3, ny + 1, pal["outline"])
+            c.set(cx + 4, ny + 2, pal["outline"])
+            c.set(cx + 5, ny + 1, pal["outline"])
+        elif facing_mouth == "o":
+            c.set(cx + 4, ny + 1, hx("#D45A72"))
+            c.set(cx + 5, ny + 1, hx("#D45A72"))
+        return
+
+    rx = 8.4
+    ry = 6.2
 
     # Ears behind head silhouette
-    elx = cx - 7 if not profile else cx - 6
-    erx = cx + 7 if not profile else cx + 5
+    elx = cx - 7
+    erx = cx + 7
     ey = cy - 4
     if ear_back:
         draw_ears(c, pal, elx - 1, ey + 1, erx + 1, ey + 1, ear_tilt_l=1, ear_tilt_r=1)
@@ -508,10 +751,10 @@ def draw_head(
         c.set(cx + 7, cy + 1, stripe)
         c.set(cx + 6, cy + 2, stripe)
         # Soft cream muzzle
-        c.ellipse(cx + (2 if profile else 0), cy + 3.2, 4.0, 2.3, cream)
+        c.ellipse(cx, cy + 3.2, 4.0, 2.3, cream)
     elif pat == "tuxedo":
         # Crisp white muzzle & inverted V chin/nose bridge
-        mx = cx + (2 if profile else 0)
+        mx = cx
         c.ellipse(mx, cy + 3.3, 4.2, 2.4, cream)
         c.rect(mx - 1, cy + 0, mx + 1, cy + 2, cream)
         c.set(mx, cy - 1, cream)
@@ -529,23 +772,18 @@ def draw_head(
             for x in range(cx + 2, cx + 9):
                 if ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1.0 and (x - cx) + (cy - y) > 4:
                     c.set(x, y, pal["patch_dk"])
-        c.ellipse(cx + (2 if profile else 0), cy + 3.2, 3.6, 2.2, pal["belly"])
+        c.ellipse(cx, cy + 3.2, 3.6, 2.2, pal["belly"])
     elif pat == "ragdoll":
         # Soft toasted mask around eyes/nose
-        c.ellipse(cx + (2 if profile else 0), cy + 1.5, 4.6, 2.5, pal["cream_shade"])
+        c.ellipse(cx, cy + 1.5, 4.6, 2.5, pal["cream_shade"])
         c.set(cx - 4, cy - 4, pal["hi"])
         c.set(cx - 3, cy - 4, pal["hi"])
-        c.ellipse(cx + (2 if profile else 0), cy + 3.4, 3.2, 2.0, pal["belly"])
+        c.ellipse(cx, cy + 3.4, 3.2, 2.0, pal["belly"])
 
     # Eyes
-    if profile:
-        ex_list = [cx + 2]
-        ey_base = cy + look_dy
-        nx = cx + 6
-    else:
-        ex_list = [cx - 4 + look_dx, cx + 3 + look_dx]
-        ey_base = cy + look_dy
-        nx = cx + look_dx
+    ex_list = [cx - 4 + look_dx, cx + 3 + look_dx]
+    ey_base = cy + look_dy
+    nx = cx + look_dx
 
     for idx, ex in enumerate(ex_list):
         ey = ey_base
@@ -593,36 +831,28 @@ def draw_head(
 
     # Blush dots
     if blush:
-        if profile:
-            c.set(cx + 0, cy + 2, pal["blush"])
-            c.set(cx + 1, cy + 2, pal["blush"])
-        else:
-            c.rect(cx - 6 + look_dx, cy + 2, cx - 5 + look_dx, cy + 2, pal["blush"])
-            c.rect(cx + 4 + look_dx, cy + 2, cx + 5 + look_dx, cy + 2, pal["blush"])
+        c.rect(cx - 6 + look_dx, cy + 2, cx - 5 + look_dx, cy + 2, pal["blush"])
+        c.rect(cx + 4 + look_dx, cy + 2, cx + 5 + look_dx, cy + 2, pal["blush"])
 
     # Nose
     ny = cy + 2
-    if profile:
-        c.set(nx, ny, nose)
-        c.set(nx, ny + 1, pal["outline"])
-    else:
-        c.set(nx - 1, ny, nose)
-        c.set(nx, ny, nose)
-        if mouth_open:
-            # Cute wide kitty yawn!
-            c.rect(nx - 2, ny + 1, nx + 1, ny + 4, hx("#6B2434"))
-            c.rect(nx - 1, ny + 2, nx + 0, ny + 4, hx("#F2798F"))
-            c.set(nx - 2, ny + 1, (255, 255, 255, 255))  # tiny fang
-            c.set(nx + 1, ny + 1, (255, 255, 255, 255))
-        elif facing_mouth == "w":
-            # Sweet tiny smiling cat mouth (center dips down slightly, corners lift up!)
-            c.set(nx - 2, ny + 1, pal["outline"])
-            c.set(nx - 1, ny + 2, pal["outline"])
-            c.set(nx, ny + 2, pal["outline"])
-            c.set(nx + 1, ny + 1, pal["outline"])
-        elif facing_mouth == "o":
-            c.set(nx - 1, ny + 1, hx("#D45A72"))
-            c.set(nx, ny + 1, hx("#D45A72"))
+    c.set(nx - 1, ny, nose)
+    c.set(nx, ny, nose)
+    if mouth_open:
+        # Cute wide kitty yawn!
+        c.rect(nx - 2, ny + 1, nx + 1, ny + 4, hx("#6B2434"))
+        c.rect(nx - 1, ny + 2, nx + 0, ny + 4, hx("#F2798F"))
+        c.set(nx - 2, ny + 1, (255, 255, 255, 255))  # tiny fang
+        c.set(nx + 1, ny + 1, (255, 255, 255, 255))
+    elif facing_mouth == "w":
+        # Sweet tiny smiling cat mouth (center dips down slightly, corners lift up!)
+        c.set(nx - 2, ny + 1, pal["outline"])
+        c.set(nx - 1, ny + 2, pal["outline"])
+        c.set(nx, ny + 2, pal["outline"])
+        c.set(nx + 1, ny + 1, pal["outline"])
+    elif facing_mouth == "o":
+        c.set(nx - 1, ny + 1, hx("#D45A72"))
+        c.set(nx, ny + 1, hx("#D45A72"))
 
 
 def draw_tail(c: Canvas, pal: Dict, pts: List[Tuple[int, int]], puffed: bool = False) -> None:
@@ -934,12 +1164,43 @@ def draw_dangling_cat(c: Canvas, pal: Dict, cx: int, top_y: int, kick_phase: int
     )
 
 
+def draw_articulated_leg(
+    c: Canvas,
+    hip_x: int,
+    hip_y: int,
+    paw_x: int,
+    paw_y: int,
+    bend_dx: int,
+    upper_col: RGBA,
+    paw_col: RGBA,
+) -> None:
+    """
+    Draws a 2px-thick articulated limb through a knee/elbow joint down to a soft 3x2 paw foot.
+    """
+    mid_x = int(round((hip_x + paw_x) * 0.5 + bend_dx))
+    mid_y = int(round((hip_y + paw_y) * 0.5))
+
+    for (x0, y0, x1, y1) in ((hip_x, hip_y, mid_x, mid_y), (mid_x, mid_y, paw_x, paw_y)):
+        steps = max(abs(x1 - x0), abs(y1 - y0), 1)
+        for s in range(steps + 1):
+            t = s / steps
+            x = int(round(x0 + (x1 - x0) * t))
+            y = int(round(y0 + (y1 - y0) * t))
+            c.set(x, y, upper_col)
+            c.set(x + 1, y, upper_col)
+
+    # Dainty 3px rounded feline paw foot anchored at (paw_x, paw_y), pointing right
+    c.set(paw_x, paw_y - 1, paw_col)
+    c.set(paw_x + 1, paw_y - 1, paw_col)
+    c.rect(paw_x, paw_y, paw_x + 2, paw_y, paw_col)
+
+
 def draw_side_body(
     c: Canvas,
     pal: Dict,
     cx: int,
     bottom_y: int,
-    leg_offsets: Tuple[int, int, int, int],  # (back_l, back_r, front_l, front_r) dx
+    leg_offsets: Tuple[int, int, int, int],  # (back_far, back_near, front_far, front_near) dx
     leg_lift: Tuple[int, int, int, int] = (0, 0, 0, 0),
     body_h: int = 7,
     body_w: int = 16,
@@ -953,45 +1214,66 @@ def draw_side_body(
     arched_back: bool = False,
     puffed_tail: bool = False,
     ear_back: bool = False,
+    leg_bend: Tuple[int, int, int, int] = (0, 0, 0, 0),
+    tail_pts: Optional[List[Tuple[int, int]]] = None,
+    torso_tilt: float = 0.0,
+    blush: bool = False,
 ) -> None:
     pat = pal["pattern"]
     base = pal["base"]
     shade = pal["shade"]
     hi = pal["hi"]
     belly = pal["belly"]
-    paw_col = pal["cream"] if pat in ("tabby", "tuxedo", "calico") else (pal["stripe"] if pat == "ragdoll" else base)
+    if pat in ("tabby", "tuxedo", "calico"):
+        paw_near = pal["cream"]
+        paw_far = pal["cream_shade"]
+    elif pat == "ragdoll":
+        paw_near = pal["stripe"]
+        paw_far = pal["shade"]
+    else:
+        paw_near = base
+        paw_far = shade
 
     by = bottom_y - 4 + bob_y
     half_w = body_w // 2
 
     # Tail behind rump
     tx0 = cx - half_w + 1
-    ty0 = by - body_h + 3
-    if arched_back:
-        tail_pts = [(tx0, ty0), (tx0 - 3, ty0 - 6), (tx0 - 1, ty0 - 12), (tx0 + 1, ty0 - 15)]
+    ty0 = by - body_h + 3 + int(round(-torso_tilt * 0.5))
+    if tail_pts is not None:
+        pts = tail_pts
+    elif arched_back:
+        pts = [(tx0, ty0), (tx0 - 3, ty0 - 6), (tx0 - 1, ty0 - 12), (tx0 + 1, ty0 - 15)]
     else:
-        tail_pts = [
+        pts = [
             (tx0, ty0),
             (tx0 - 5, ty0 - 3 + tail_wave),
-            (tx0 - 7, ty0 - 9 + tail_wave),
-            (tx0 - 5, ty0 - 12 + tail_wave),
+            (tx0 - 7, ty0 - 8 + tail_wave),
+            (tx0 - 5, ty0 - 11 + tail_wave),
         ]
-    draw_tail(c, pal, tail_pts, puffed=puffed_tail)
+    draw_tail(c, pal, pts, puffed=puffed_tail)
 
-    # Back legs (drawn darker behind body)
-    leg_col_bk = shade
-    for i, lx_off in enumerate((leg_offsets[0], leg_offsets[2])):
-        bx = (cx - half_w + 3 if i == 0 else cx + half_w - 4) + lx_off
-        ly_bot = bottom_y - leg_lift[0 if i == 0 else 2]
-        c.rect(bx - 1, by - 2, bx + 1, ly_bot - 1, leg_col_bk)
-        c.rect(bx - 1, ly_bot - 1, bx + 2, ly_bot, paw_col if pat != "solid" else leg_col_bk)
+    # Far-side legs (indices 0 = back_far, 2 = front_far) drawn darker behind body
+    hip_bk_y = by - 2 + int(round(-torso_tilt * 0.3))
+    hip_fr_y = by - 2 + int(round(torso_tilt * 0.3))
+    draw_articulated_leg(
+        c, cx - half_w + 3, hip_bk_y,
+        cx - half_w + 2 + leg_offsets[0], bottom_y - leg_lift[0],
+        leg_bend[0], shade, paw_far,
+    )
+    draw_articulated_leg(
+        c, cx + half_w - 4, hip_fr_y,
+        cx + half_w - 4 + leg_offsets[2], bottom_y - leg_lift[2],
+        leg_bend[2], shade, paw_far,
+    )
 
-    # Side torso oval (or arched hump for startle_hop!)
-    for y in range(by - body_h - (4 if arched_back else 0), by + 1):
-        for x in range(cx - half_w, cx + half_w + 1):
+    # Side torso oval with optional slight pitch tilt and arched back for startle_hop
+    for y in range(by - body_h - 5, by + 4):
+        for x in range(cx - half_w - 1, cx + half_w + 2):
             dx = (x - cx) / max(1.0, half_w)
             arch_shift = -3.2 * (1.0 - dx * dx) if arched_back else 0.0
-            dy = (y - (by - body_h * 0.5 + arch_shift)) / max(1.0, body_h * 0.55)
+            tilt_shift = dx * torso_tilt
+            dy = (y - (by - body_h * 0.5 + arch_shift + tilt_shift)) / max(1.0, body_h * 0.55)
             if dx * dx + dy * dy <= 1.0:
                 col = base
                 if dy < -0.52:
@@ -1000,28 +1282,42 @@ def draw_side_body(
                     col = belly if pat in ("tabby", "tuxedo") else shade
                 c.set(x, y, col)
 
+    # Soft chest/neck fur bridge connecting front shoulder cleanly up to the head
+    head_cx = cx + head_dx
+    head_cy = by + head_dy
+    neck_cx = cx + half_w - 1 + (head_dx - half_w) * 0.35
+    neck_cy = (by - body_h * 0.55 + torso_tilt * 0.6 + head_cy + 3.0) * 0.5
+    c.ellipse(neck_cx, neck_cy, 3.6, 3.2, belly if pat in ("tuxedo", "tabby") else base)
+    c.ellipse(neck_cx - 0.8, neck_cy - 0.4, 2.8, 2.6, base)
+
     # Markings on side body
     if pat == "tabby":
         for sx in (cx - 4, cx, cx + 3):
-            c.rect(sx, by - body_h + 1, sx + 1, by - body_h + 3, pal["stripe"])
+            ts = int(round(((sx - cx) / max(1.0, half_w)) * torso_tilt))
+            c.rect(sx, by - body_h + 1 + ts, sx + 1, by - body_h + 3 + ts, pal["stripe"])
     elif pat == "calico":
         c.ellipse(cx - 3, by - body_h + 2, 3.2, 2.4, pal["stripe"])
         c.ellipse(cx + 3, by - body_h + 3, 2.4, 2.0, pal["patch_dk"])
     elif pat == "tuxedo":
         c.ellipse(cx + 2, by - 1, 4.5, 1.8, belly)
 
-    # Front legs
-    for i, lx_off in enumerate((leg_offsets[1], leg_offsets[3])):
-        bx = (cx - half_w + 4 if i == 0 else cx + half_w - 3) + lx_off
-        ly_bot = bottom_y - leg_lift[1 if i == 0 else 3]
-        c.rect(bx - 1, by - 2, bx + 1, ly_bot - 1, base)
-        c.rect(bx - 1, ly_bot - 1, bx + 2, ly_bot, paw_col)
+    # Near-side legs (indices 1 = back_near, 3 = front_near)
+    draw_articulated_leg(
+        c, cx - half_w + 4, hip_bk_y,
+        cx - half_w + 3 + leg_offsets[1], bottom_y - leg_lift[1],
+        leg_bend[1], base, paw_near,
+    )
+    draw_articulated_leg(
+        c, cx + half_w - 3, hip_fr_y,
+        cx + half_w - 3 + leg_offsets[3], bottom_y - leg_lift[3],
+        leg_bend[3], base, paw_near,
+    )
 
     # Head in 3/4 profile facing right
     draw_head(
-        c, pal, cx + head_dx, by + head_dy,
+        c, pal, head_cx, head_cy,
         eye_mode=eye_mode, profile=True, facing_mouth=mouth,
-        mouth_open=mouth_open, ear_back=ear_back,
+        mouth_open=mouth_open, ear_back=ear_back, blush=blush,
     )
 
 
@@ -1111,46 +1407,88 @@ def render_clip(clip_name: str, frame_count: int, pal: Dict) -> List[Image.Image
 
         elif clip_name == "walk":
             draw_shadow(bg, 24, 44, 11)
+            # Symmetric 8-frame diagonal-couplet feline walk with clean leg separation & smooth tail sway
             cycle = [
-                ((-3, 2, 2, -2), (0, 2, 0, 2), 0),
-                ((-1, 3, 1, 0), (1, 0, 2, 0), -1),
-                ((1, 1, -1, 2), (0, 0, 1, 0), -1),
-                ((3, -1, -3, 1), (0, 1, 0, 1), 0),
-                ((2, -3, -2, -1), (2, 0, 0, 2), 0),
-                ((0, -2, 0, -2), (1, 0, 2, 0), -1),
-                ((-2, 0, 2, 0), (0, 2, 1, 0), -1),
-                ((-3, 1, 3, -1), (0, 1, 0, 1), 0),
+                # (leg_offsets, leg_lift, leg_bend, bob_y, head_nod)
+                ((-4,  2,  3, -2), (2, 0, 0, 1), (-1,  0,  0,  1),  0,  0),
+                ((-2,  1,  1,  0), (2, 0, 0, 2), (-1,  0,  0,  1), -1,  0),
+                (( 0,  0, -1,  2), (1, 0, 1, 1), ( 0,  0,  1,  0), -1,  1),
+                (( 2, -2, -2,  3), (0, 0, 2, 0), ( 0,  0,  1,  0),  0,  1),
+                (( 2, -4, -2,  3), (0, 2, 1, 0), ( 0, -1,  1,  0),  0,  0),
+                (( 1, -2,  0,  1), (0, 2, 2, 0), ( 0, -1,  1,  0), -1,  0),
+                (( 0,  0,  2, -1), (0, 1, 1, 1), ( 0,  0,  0,  1), -1, -1),
+                ((-2,  2,  3, -2), (0, 0, 0, 2), (-1,  0,  0,  1),  0,  0),
             ][f]
-            draw_side_body(cat, pal, 22, GROUND_Y, cycle[0], cycle[1], bob_y=cycle[2],
-                           tail_wave=(f % 4) - 1, head_dx=9, head_dy=-10)
+            tail_sway = (0, 1, 2, 1, 0, -1, -2, -1)[f]
+            draw_side_body(
+                cat, pal, 22, GROUND_Y,
+                cycle[0], cycle[1],
+                bob_y=cycle[3], tail_wave=tail_sway,
+                head_dx=9 + cycle[4], head_dy=-10 + cycle[3] // 2,
+                leg_bend=cycle[2],
+            )
 
         elif clip_name == "run":
-            draw_shadow(bg, 24, 44, 12 if f % 3 != 1 else 9)
+            # Sleek 6-frame feline rotary gallop: push-off -> extend -> strike -> coil -> plant -> drive
+            sh_rx = (11, 12, 11, 9, 10, 11)[f]
+            draw_shadow(bg, 23, 44, sh_rx)
             cycle = [
-                ((-5, -3, 4, 5), (2, 3, 2, 1), -2),
-                ((-6, -4, 5, 6), (4, 4, 4, 4), -4),
-                ((-2, 1, 2, 0), (0, 1, 3, 2), -1),
-                ((2, 4, -3, -2), (2, 1, 0, 2), 0),
-                ((0, 3, -1, 2), (3, 3, 3, 3), -3),
-                ((-3, -1, 2, 3), (1, 2, 1, 0), -1),
+                # (leg_offsets, leg_lift, leg_bend, bob_y, body_w, body_h, tilt, head_dx, head_dy)
+                ((-5, -4,  5,  6), (1, 2, 2, 1), (-1, -1,  1,  1), -1, 18, 6, -0.6, 10,  -9),
+                ((-6, -5,  6,  7), (3, 3, 3, 3), (-1, -1,  1,  1), -2, 19, 6, -0.4, 11,  -9),
+                ((-2,  0,  4,  3), (2, 1, 0, 0), ( 0,  0,  1,  0),  0, 17, 7,  0.5,  9,  -8),
+                (( 1,  2, -1,  0), (1, 0, 1, 2), ( 1,  1, -1, -1),  1, 15, 7,  0.6,  8,  -8),
+                (( 3,  2, -1,  2), (0, 0, 2, 3), ( 1,  0,  0,  1),  0, 16, 7, -0.3,  9,  -9),
+                ((-2, -1,  3,  5), (0, 1, 1, 2), (-1,  0,  1,  1), -1, 18, 6, -0.6, 10,  -9),
             ][f]
-            draw_side_body(cat, pal, 22, GROUND_Y, cycle[0], cycle[1], body_h=6, body_w=18,
-                           bob_y=cycle[2], tail_wave=2 - (f % 3), head_dx=10, head_dy=-9,
-                           eye_mode="wide")
+            tail_run = (0, -1, -2, -1, 0, 1)[f]
+            tail_pts = [
+                (22 - cycle[4] // 2 + 1, (GROUND_Y - 4 + cycle[3]) - cycle[5] + 3),
+                (22 - cycle[4] // 2 - 5, (GROUND_Y - 4 + cycle[3]) - cycle[5] + 1 + tail_run),
+                (22 - cycle[4] // 2 - 10, (GROUND_Y - 4 + cycle[3]) - cycle[5] + tail_run),
+            ]
+            draw_side_body(
+                cat, pal, 22, GROUND_Y,
+                cycle[0], cycle[1],
+                body_h=cycle[5], body_w=cycle[4],
+                bob_y=cycle[3], head_dx=cycle[7], head_dy=cycle[8],
+                eye_mode="wide", leg_bend=cycle[2],
+                tail_pts=tail_pts, torso_tilt=cycle[6],
+            )
 
         elif clip_name == "jump":
+            # Fixed framing: physics drives vertical arc (NO fake 11px sprite lift, NO floating shadow!)
             if f == 0:
-                draw_shadow(bg, 24, 44, 11)
-                draw_side_body(cat, pal, 22, GROUND_Y, (-2, -1, 2, 1), body_h=6, bob_y=2, head_dx=9, head_dy=-9, eye_mode="wide")
-            elif f in (1, 2, 3):
-                lift = (6, 11, 8)[f - 1]
-                draw_shadow(bg, 24, 44, max(6, 10 - lift // 3))
-                draw_side_body(cat, pal, 22, GROUND_Y - lift, (-4, -3, 4, 5), (2, 1, 3, 2),
-                               body_h=6, body_w=17, head_dx=10, head_dy=-11, eye_mode="wide")
+                draw_shadow(bg, 22, 44, 10)
+                draw_side_body(
+                    cat, pal, 22, GROUND_Y, (-4, -3, 3, 4), (0, 0, 2, 3),
+                    body_h=6, body_w=17, bob_y=1, head_dx=9, head_dy=-10,
+                    eye_mode="wide", leg_bend=(-1, -1, 1, 1), torso_tilt=-1.2,
+                )
+            elif f == 1:
+                draw_side_body(
+                    cat, pal, 22, GROUND_Y - 2, (-5, -4, 4, 5), (2, 1, 4, 3),
+                    body_h=6, body_w=17, head_dx=10, head_dy=-11,
+                    eye_mode="wide", leg_bend=(-1, -1, 1, 1), torso_tilt=-1.4, tail_wave=1,
+                )
+            elif f == 2:
+                draw_side_body(
+                    cat, pal, 22, GROUND_Y - 3, (-4, -3, 3, 4), (2, 1, 2, 1),
+                    body_h=6, body_w=16, head_dx=9, head_dy=-10,
+                    eye_mode="wide", leg_bend=(-1, 0, 1, 1), torso_tilt=0.0, tail_wave=0,
+                )
+            elif f == 3:
+                draw_side_body(
+                    cat, pal, 22, GROUND_Y - 2, (-4, -3, 3, 4), (2, 2, 1, 0),
+                    body_h=6, body_w=16, head_dx=9, head_dy=-9,
+                    eye_mode="wide", leg_bend=(-1, -1, 1, 1), torso_tilt=1.0, tail_wave=-1,
+                )
             else:
-                draw_shadow(bg, 24, 44, 9)
-                draw_side_body(cat, pal, 22, GROUND_Y - 2, (-2, -1, 3, 2), (1, 0, 1, 0),
-                               body_h=6, head_dx=9, head_dy=-10)
+                draw_side_body(
+                    cat, pal, 22, GROUND_Y - 1, (-3, -2, 2, 3), (1, 1, 0, 0),
+                    body_h=6, body_w=16, head_dx=9, head_dy=-9,
+                    eye_mode="open", leg_bend=(0, 0, 1, 0), torso_tilt=0.6, tail_wave=-1,
+                )
 
         elif clip_name == "land":
             sx = (1.18, 1.08, 0.98, 1.0)[f]
@@ -1161,10 +1499,13 @@ def render_clip(clip_name: str, frame_count: int, pal: Dict) -> List[Image.Image
             draw_head(cat, pal, 24, hy, eye_mode="blink" if f == 0 else "open")
 
         elif clip_name == "fall":
+            # Anchored consistently at GROUND_Y - 3 (no vertical pop from jump, no ground shadow)
             w = (f % 2) * 2
-            draw_side_body(cat, pal, 22, 34 + (f % 2), (-4, -3, 4, 4), (3, 1 + w, 2, 4 - w),
-                           body_h=6, body_w=16, tail_wave=-2 + w, head_dx=9, head_dy=-11,
-                           eye_mode="wide", mouth="o")
+            draw_side_body(
+                cat, pal, 22, GROUND_Y - 3, (-4, -3, 4, 4), (2, 1 + w, 2, 3 - w // 2),
+                body_h=6, body_w=16, tail_wave=-2 + w, head_dx=9, head_dy=-10,
+                eye_mode="wide", mouth="o", leg_bend=(-1, 0, 1, 0),
+            )
 
         elif clip_name == "stretch":
             draw_shadow(bg, 24, 44, 12)
@@ -1395,19 +1736,19 @@ def render_clip(clip_name: str, frame_count: int, pal: Dict) -> List[Image.Image
                 fx.set(37, 40, hx("#FFE699"))
 
         elif clip_name == "startle_hop":
-            # Startled arched-back boing with puffed tail & exclamation mark!
+            # Startled arched-back boing: physics carries the arc (no double-lift, no floating shadow!)
             if f in (0, 4):
-                draw_shadow(bg, 24, 44, 11)
+                draw_shadow(bg, 22, 44, 11)
                 draw_side_body(cat, pal, 22, GROUND_Y, (-2, -1, 2, 3), body_h=6, arched_back=(f == 0),
                                puffed_tail=True, head_dx=9, head_dy=-10, eye_mode="wide", mouth="o")
             else:
-                lift = (8, 12, 6)[f - 1]
-                draw_shadow(bg, 24, 44, max(5, 10 - lift // 3))
+                lift = (2, 3, 2)[f - 1]
                 draw_side_body(cat, pal, 22, GROUND_Y - lift, (-3, -2, 3, 4), (2, 1, 2, 1),
                                body_h=6, body_w=16, arched_back=True, puffed_tail=True,
-                               head_dx=9, head_dy=-11, eye_mode="wide", mouth="o", ear_back=True)
+                               head_dx=9, head_dy=-11, eye_mode="wide", mouth="o", ear_back=True,
+                               leg_bend=(-1, -1, 1, 1))
             if f in (0, 1, 2, 3):
-                draw_emote_bang(fx, 29, max(2, 11 - (f if f < 3 else 2) * 2))
+                draw_emote_bang(fx, 29, max(2, 12 - (f if f < 3 else 2)))
 
         # Apply crisp hue-shifted outline around the cat silhouette, then composite!
         cat.apply_outline(ol)
@@ -1530,7 +1871,67 @@ def build_contact_sheets(sprites_root: Path, artifact_dir: Path) -> Tuple[Path, 
 
     p_comp = artifact_dir / "contact_all_coats.png"
     comp.save(p_comp, "PNG")
-    return p_all29, p_comp
+
+    # 3. 4x zoom walk/run/jump/side-face visual audit sheet
+    s4 = 4
+    c4w, c4h = FW * s4, FH * s4
+    lbl4 = 160
+    hdr4 = 36
+    cols4 = 8
+    rows4 = 8  # walk(8), run(6), jump(5)+startle(3), then 5 coats x 8 side/front frames
+    audit_w = lbl4 + cols4 * c4w + 8
+    audit_h = hdr4 + rows4 * c4h + 8
+    audit = make_checker(audit_w, audit_h, cell=16)
+    ad = ImageDraw.Draw(audit)
+    ad.rectangle([0, 0, audit_w, hdr4], fill=(24, 26, 34, 255))
+    ad.rectangle([0, 0, lbl4 - 2, audit_h], fill=(24, 26, 34, 255))
+    ad.text((12, 12), "4x Audit Sheet", fill=(244, 178, 102, 255))
+
+    def paste_frame(sheet_img: Image.Image, row_name: str, fidx: int, dest_row: int, dest_col: int) -> None:
+        r = clip_to_row[row_name]
+        crop = sheet_img.crop((fidx * FW, r * FH, (fidx + 1) * FW, (r + 1) * FH))
+        zoom = crop.resize((c4w, c4h), Image.NEAREST)
+        audit.alpha_composite(zoom, (lbl4 + dest_col * c4w, hdr4 + dest_row * c4h))
+
+    # Row 0: All 8 walk frames of Mochi
+    ad.text((10, hdr4 + 0 * c4h + c4h // 2 - 6), "Mochi walk 0..7", fill=(240, 242, 248, 255))
+    for i in range(8):
+        paste_frame(mochi_sheet, "walk", i, 0, i)
+
+    # Row 1: All 6 run frames of Mochi
+    ad.text((10, hdr4 + 1 * c4h + c4h // 2 - 6), "Mochi run 0..5", fill=(240, 242, 248, 255))
+    for i in range(6):
+        paste_frame(mochi_sheet, "run", i, 1, i)
+
+    # Row 2: All 5 jump frames + 3 startle_hop frames (1,2,3) of Mochi
+    ad.text((10, hdr4 + 2 * c4h + c4h // 2 - 6), "jump 0..4 | strtl 1..3", fill=(240, 242, 248, 255))
+    for i in range(5):
+        paste_frame(mochi_sheet, "jump", i, 2, i)
+    for i, sf in enumerate((1, 2, 3)):
+        paste_frame(mochi_sheet, "startle_hop", sf, 2, 5 + i)
+
+    # Rows 3..7: All 5 coats side-by-side
+    coat_poses = [
+        ("idle_sit", 0), ("walk", 0), ("walk", 2), ("walk", 4),
+        ("walk", 6), ("run", 1), ("pounce_crouch", 1), ("eat_treat", 2),
+    ]
+    for ci, (cname, fidx) in enumerate(coat_poses):
+        ad.text((lbl4 + ci * c4w + 10, 12), f"{cname} f{fidx}", fill=(244, 178, 102, 255))
+    for ri, ck in enumerate(coat_keys):
+        dest_r = 3 + ri
+        ad.text((10, hdr4 + dest_r * c4h + c4h // 2 - 6), ck, fill=(240, 242, 248, 255))
+        sheet = Image.open(sprites_root / ck / "spritesheet.png").convert("RGBA")
+        # Draw darker slate swatch behind Shadow row to inspect moonlight rim readability
+        if ck == "Shadow":
+            d_dark = ImageDraw.Draw(audit)
+            y_top = hdr4 + dest_r * c4h
+            d_dark.rectangle([lbl4, y_top, audit_w - 8, y_top + c4h - 1], fill=(38, 40, 52, 255))
+        for ci, (cname, fidx) in enumerate(coat_poses):
+            paste_frame(sheet, cname, fidx, dest_r, ci)
+
+    p_audit = artifact_dir / "contact_walk_side_audit.png"
+    audit.save(p_audit, "PNG")
+    return p_all29, p_comp, p_audit
 
 
 def main() -> None:
@@ -1548,8 +1949,8 @@ def main() -> None:
         im = Image.open(sp)
         print(f"Generated {key:8s}: {im.size[0]}x{im.size[1]} {im.mode}, {len(CLIPS)} clips -> {sp}")
 
-    p1, p2 = build_contact_sheets(sprites_root, artifact_dir)
-    print(f"Contact sheets saved:\n  {p1}\n  {p2}")
+    p1, p2, p3 = build_contact_sheets(sprites_root, artifact_dir)
+    print(f"Contact sheets saved:\n  {p1}\n  {p2}\n  {p3}")
 
 
 if __name__ == "__main__":

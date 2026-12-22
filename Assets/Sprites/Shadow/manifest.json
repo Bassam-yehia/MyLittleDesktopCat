@@ -32,19 +32,19 @@
     "walk": {
       "row": 4,
       "frames": 8,
-      "fps": 11.0,
+      "fps": 10.5,
       "loop": true
     },
     "run": {
       "row": 5,
       "frames": 6,
-      "fps": 14.0,
+      "fps": 12.5,
       "loop": true
     },
     "jump": {
       "row": 6,
       "frames": 5,
-      "fps": 10.5,
+      "fps": 11.0,
       "loop": false
     },
     "land": {

@@ -35,7 +35,8 @@ namespace MyLittleDesktopCat.UI
         private double _lastTickSec;
         private int _lastPhysX = int.MinValue;
         private int _lastPhysY = int.MinValue;
-        private TickRateMode _currentTickMode = TickRateMode.Active30Fps;
+        private TickRateMode _currentTickMode = TickRateMode.Active60Fps;
+        private bool _renderingHooked;
         private int _recoveryStage;
         private string _recoveryReason = string.Empty;
 
@@ -169,6 +170,11 @@ namespace MyLittleDesktopCat.UI
 
         private void OnClosed(object? sender, EventArgs e)
         {
+            if (_renderingHooked)
+            {
+                CompositionTarget.Rendering -= OnCompositionRendering;
+                _renderingHooked = false;
+            }
             _recoveryTimer.Stop();
             _timer.Stop();
             _power.Dispose();
@@ -248,6 +254,7 @@ namespace MyLittleDesktopCat.UI
                 _lastPhysY = int.MinValue;
                 _lastTickSec = _clock.Elapsed.TotalSeconds;
                 if (!_timer.IsEnabled) _timer.Start();
+                UpdateTimerCadence();
 
                 LifecycleLogger.Info($"RecoverWindowState({reason}): ok (pos={_brain.X:0},{_brain.Y:0}, dpi={_dpiScale:0.00}, hidden={hideNow}).");
             }
@@ -418,19 +425,56 @@ namespace MyLittleDesktopCat.UI
 
         private void UpdateTimerCadence()
         {
-            TickRateMode desired = _isDragging ? TickRateMode.Active30Fps : _brain.RecommendedTickRate;
-            if (desired == _currentTickMode) return;
-            _currentTickMode = desired;
+            TickRateMode desired = _isDragging ? TickRateMode.Active60Fps : _brain.RecommendedTickRate;
+            bool wantRendering = desired == TickRateMode.Active60Fps && Visibility == Visibility.Visible;
 
-            _timer.Interval = desired switch
+            if (wantRendering && !_renderingHooked)
             {
-                TickRateMode.Active30Fps => TimeSpan.FromMilliseconds(33),
+                CompositionTarget.Rendering += OnCompositionRendering;
+                _renderingHooked = true;
+            }
+            else if (!wantRendering && _renderingHooked)
+            {
+                CompositionTarget.Rendering -= OnCompositionRendering;
+                _renderingHooked = false;
+            }
+
+            if (desired == _currentTickMode && _timer.Interval == DesiredTimerInterval(desired, wantRendering))
+                return;
+
+            _currentTickMode = desired;
+            _timer.Interval = DesiredTimerInterval(desired, wantRendering);
+        }
+
+        private static TimeSpan DesiredTimerInterval(TickRateMode mode, bool renderingActive)
+        {
+            if (renderingActive) return TimeSpan.FromMilliseconds(250); // lightweight sleep/lock-screen heartbeat
+            return mode switch
+            {
+                TickRateMode.Active60Fps => TimeSpan.FromMilliseconds(250),
                 TickRateMode.Calm12Fps   => TimeSpan.FromMilliseconds(83),
                 _                        => TimeSpan.FromMilliseconds(250),
             };
         }
 
+        private void OnCompositionRendering(object? sender, EventArgs e)
+        {
+            if (Visibility != Visibility.Visible || _currentTickMode != TickRateMode.Active60Fps)
+                return;
+            if (_clock.Elapsed.TotalSeconds - _lastTickSec < 0.014)
+                return;
+            StepFrame();
+        }
+
         private void OnTick(object? sender, EventArgs e)
+        {
+            // When CompositionTarget.Rendering is actively driving 60 FPS, skip duplicate timer ticks.
+            if (_renderingHooked && (_clock.Elapsed.TotalSeconds - _lastTickSec) < 0.12)
+                return;
+            StepFrame();
+        }
+
+        private void StepFrame()
         {
             double nowSec = _clock.Elapsed.TotalSeconds;
             double dt = nowSec - _lastTickSec;
@@ -445,7 +489,11 @@ namespace MyLittleDesktopCat.UI
                 bool hideNow = _settings.AutoHideOnFullscreen && NativeMethods.IsFullscreenAppActive();
                 _hiddenForFullscreen = hideNow;
                 Visibility desiredVis = hideNow ? Visibility.Hidden : Visibility.Visible;
-                if (Visibility != desiredVis) Visibility = desiredVis;
+                if (Visibility != desiredVis)
+                {
+                    Visibility = desiredVis;
+                    UpdateTimerCadence();
+                }
             }
 
             if (Visibility != Visibility.Visible) return;
