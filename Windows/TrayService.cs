@@ -19,6 +19,9 @@ namespace MyLittleDesktopCat.Windows
         private bool _disposed;
 
         public event Action? CallCatRequested;
+        public event Action? SayHiRequested;
+        public event Action? LaserToyRequested;
+        public event Action? BringGiftRequested;
         public event Action? PetCatRequested;
         public event Action? FeedTreatRequested;
         public event Action? DropParachuteRequested;
@@ -50,6 +53,18 @@ namespace MyLittleDesktopCat.Windows
             var callItem = new WinForms.ToolStripMenuItem("Call Cat to Center");
             callItem.Click += (_, _) => InvokeUi(() => CallCatRequested?.Invoke());
             menu.Items.Add(callItem);
+
+            var sayHiItem = new WinForms.ToolStripMenuItem("Call Over / Say Hi");
+            sayHiItem.Click += (_, _) => InvokeUi(() => SayHiRequested?.Invoke());
+            menu.Items.Add(sayHiItem);
+
+            var laserItem = new WinForms.ToolStripMenuItem("Play Laser Toy (18s)");
+            laserItem.Click += (_, _) => InvokeUi(() => LaserToyRequested?.Invoke());
+            menu.Items.Add(laserItem);
+
+            var giftItem = new WinForms.ToolStripMenuItem("Bring Tiny Gift");
+            giftItem.Click += (_, _) => InvokeUi(() => BringGiftRequested?.Invoke());
+            menu.Items.Add(giftItem);
 
             var petItem = new WinForms.ToolStripMenuItem("Pet Cat");
             petItem.Click += (_, _) => InvokeUi(() => PetCatRequested?.Invoke());

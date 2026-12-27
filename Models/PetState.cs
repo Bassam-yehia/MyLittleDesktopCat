@@ -31,7 +31,23 @@ namespace MyLittleDesktopCat.Models
         RollBelly,
         ChaseButterfly,
         EatTreat,
-        StartleHop
+        StartleHop,
+        ProwlStalk,
+        GreetWave,
+        MeowChat,
+        KneadBiscuits,
+        BringGift,
+        WatchWork,
+        NuzzleCheek
+    }
+
+    public enum CompanionMood
+    {
+        Playful,
+        Cozy,
+        Curious,
+        Affectionate,
+        Sleepy
     }
 
     public readonly record struct DesktopIconInfo(

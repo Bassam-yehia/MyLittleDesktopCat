@@ -62,16 +62,19 @@
                     </DockPanel>
                     <TextBlock x:Name="MoodText" Text="Energy: 85%  •  Playfulness: 60%  •  Affection: 70%"
                                FontSize="12" Foreground="#B5B8C8" Margin="0,5,0,0"/>
-                    <TextBlock Text="v5.0 Pixel Edition" FontSize="11" Foreground="#7A7F96" Margin="0,4,0,0"/>
+                    <TextBlock Text="v5.2 Companion Edition" FontSize="11" Foreground="#7A7F96" Margin="0,4,0,0"/>
                 </StackPanel>
             </Grid>
         </Border>
 
         <!-- Quiet Quick Actions -->
         <UniformGrid Grid.Row="1" Columns="3" Margin="0,0,0,4">
+            <Button Content="Say Hi" Margin="0,0,4,4" Click="SayHi_Click" FontSize="12"/>
+            <Button Content="Laser Toy" Margin="2,0,2,4" Click="LaserToy_Click" FontSize="12"/>
+            <Button Content="Fish Treat" Margin="4,0,0,4" Click="FeedTreat_Click" FontSize="12"/>
             <Button Content="Test Parachute" Margin="0,0,4,0" Click="TestParachute_Click" FontSize="12"/>
             <Button Content="Play with Icon" Margin="2,0,2,0" Click="PlayWithIcon_Click" FontSize="12"/>
-            <Button Content="Fish Treat" Margin="4,0,0,0" Click="FeedTreat_Click" FontSize="12"/>
+            <Button Content="Bring Gift" Margin="4,0,0,0" Click="BringGift_Click" FontSize="12"/>
         </UniformGrid>
 
         <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
@@ -111,6 +114,10 @@
                 </DockPanel>
 
                 <TextBlock Text="INTERACTIONS &amp; WINDOWS" Style="{StaticResource SectionHeader}"/>
+                <CheckBox x:Name="CompanionModeCheck" Content="Act as a desktop friend (greet you, watch work, gifts)"
+                          Checked="OptionChanged" Unchecked="OptionChanged"/>
+                <CheckBox x:Name="RespectCursorCheck" Content="Keep polite space around cursor &amp; window buttons"
+                          Checked="OptionChanged" Unchecked="OptionChanged"/>
                 <CheckBox x:Name="ParachuteCheck" Content="Deploy parachute when dropped from high up"
                           Checked="OptionChanged" Unchecked="OptionChanged"/>
                 <CheckBox x:Name="ChaseCursorCheck" Content="Notice and occasionally chase mouse cursor"

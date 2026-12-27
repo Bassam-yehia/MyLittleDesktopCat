@@ -36,7 +36,8 @@ namespace MyLittleDesktopCat.UI
         private int _lastPhysX = int.MinValue;
         private int _lastPhysY = int.MinValue;
         private TickRateMode _currentTickMode = TickRateMode.Active60Fps;
-        private bool _renderingHooked;
+        private bool _tempTaskbarPassThrough;
+        private bool _effectiveClickThrough;
         private int _recoveryStage;
         private string _recoveryReason = string.Empty;
 
@@ -46,6 +47,7 @@ namespace MyLittleDesktopCat.UI
         private bool _hiddenForFullscreen;
         private List<Rect> _cachedWindowLedges = new();
         private List<Rect> _cachedCoveringWindows = new();
+        private Rect? _cachedForegroundLedge;
 
         // Native physical pixel cursor tracking (immune to mixed-DPI monitor crossings)
         private Point _prevCursorPhys;
@@ -87,7 +89,7 @@ namespace MyLittleDesktopCat.UI
 
             _timer = new DispatcherTimer(DispatcherPriority.Normal)
             {
-                Interval = TimeSpan.FromMilliseconds(33)
+                Interval = TimeSpan.FromMilliseconds(16)
             };
             _timer.Tick += OnTick;
 
@@ -114,7 +116,7 @@ namespace MyLittleDesktopCat.UI
         private void OnSourceInitialized(object? sender, EventArgs e)
         {
             _hwnd = new WindowInteropHelper(this).Handle;
-            ApplyExtendedWindowStyles();
+            ApplyExtendedWindowStyles(force: true);
 
             var dpi = VisualTreeHelper.GetDpi(this);
             _dpiScale = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
@@ -170,11 +172,6 @@ namespace MyLittleDesktopCat.UI
 
         private void OnClosed(object? sender, EventArgs e)
         {
-            if (_renderingHooked)
-            {
-                CompositionTarget.Rendering -= OnCompositionRendering;
-                _renderingHooked = false;
-            }
             _recoveryTimer.Stop();
             _timer.Stop();
             _power.Dispose();
@@ -245,7 +242,7 @@ namespace MyLittleDesktopCat.UI
                     if (Visibility != Visibility.Visible) Visibility = Visibility.Visible;
                     if (!IsVisible) Show();
                     Topmost = true;
-                    ApplyExtendedWindowStyles();
+                    ApplyExtendedWindowStyles(force: true);
                     ForceTopmostAndPosition(_brain.X, _brain.Y);
                     CatImage.InvalidateVisual();
                 }
@@ -275,7 +272,7 @@ namespace MyLittleDesktopCat.UI
         public void ApplySettingsLive()
         {
             ApplyScale();
-            ApplyExtendedWindowStyles();
+            ApplyExtendedWindowStyles(force: true);
             UpdateTimerCadence();
             StateChangedForTray?.Invoke();
         }
@@ -316,14 +313,16 @@ namespace MyLittleDesktopCat.UI
         {
             var (allAreas, _, combined) = _topology.GetCachedWorkAreas();
             Rect activeArea = _topology.GetWorkAreaForPoint(_brain.X + _catPhysSize * 0.5, _brain.Y + _catPhysSize * 0.5);
-            var (ledges, covering) = _topology.GetVisibleWindows(_hwnd);
+            var (ledges, covering, fgLedge) = _topology.GetVisibleWindows(_hwnd);
             _cachedWindowLedges = ledges;
             _cachedCoveringWindows = covering;
+            _cachedForegroundLedge = fgLedge;
 
             _worldReusable.ActiveWorkArea = activeArea;
             _worldReusable.CombinedWorkArea = combined;
             _worldReusable.AllWorkAreas = allAreas;
             _worldReusable.WindowLedges = ledges;
+            _worldReusable.ForegroundWindowLedge = fgLedge;
             _worldReusable.VisibleDesktopIcons = _desktopIcons.GetVisibleDesktopIcons(covering);
             _worldReusable.CatSize = _catPhysSize;
             _worldReusable.DpiScale = _dpiScale;
@@ -331,6 +330,47 @@ namespace MyLittleDesktopCat.UI
             _brain.TriggerPlayWithIcon(_worldReusable);
             UpdateTimerCadence();
             StateChangedForTray?.Invoke();
+        }
+
+        public void TriggerSayHi()
+        {
+            RefreshWorldForAction();
+            _brain.TriggerSayHi(_worldReusable);
+            UpdateTimerCadence();
+            StateChangedForTray?.Invoke();
+        }
+
+        public void TriggerBringGift()
+        {
+            RefreshWorldForAction();
+            _brain.TriggerBringGift(_worldReusable);
+            UpdateTimerCadence();
+            StateChangedForTray?.Invoke();
+        }
+
+        public void TriggerLaserToy()
+        {
+            _brain.TriggerLaserToy();
+            UpdateTimerCadence();
+            StateChangedForTray?.Invoke();
+        }
+
+        private void RefreshWorldForAction()
+        {
+            var (allAreas, _, combined) = _topology.GetCachedWorkAreas();
+            Rect activeArea = _topology.GetWorkAreaForPoint(_brain.X + _catPhysSize * 0.5, _brain.Y + _catPhysSize * 0.5);
+            Point cursorPhys = GetCurrentCursorPhysical();
+            bool cursorOnTaskbar = !_topology.IsPointOnAnyMonitor(cursorPhys.X, cursorPhys.Y)
+                                   || cursorPhys.Y >= activeArea.Bottom - 2;
+            _worldReusable.ActiveWorkArea = activeArea;
+            _worldReusable.CombinedWorkArea = combined;
+            _worldReusable.AllWorkAreas = allAreas;
+            _worldReusable.WindowLedges = _cachedWindowLedges;
+            _worldReusable.ForegroundWindowLedge = _cachedForegroundLedge;
+            _worldReusable.CursorPosition = cursorPhys;
+            _worldReusable.IsCursorOnTaskbar = cursorOnTaskbar;
+            _worldReusable.CatSize = _catPhysSize;
+            _worldReusable.DpiScale = _dpiScale;
         }
 
         public void TriggerFeedTreat()
@@ -371,12 +411,16 @@ namespace MyLittleDesktopCat.UI
             }
         }
 
-        private void ApplyExtendedWindowStyles()
+        private void ApplyExtendedWindowStyles(bool force = false)
         {
             if (_hwnd == IntPtr.Zero) return;
+            bool wantTransparent = _settings.ClickThrough || _tempTaskbarPassThrough;
+            if (!force && wantTransparent == _effectiveClickThrough) return;
+            _effectiveClickThrough = wantTransparent;
+
             int ex = NativeMethods.GetWindowLong(_hwnd, NativeMethods.GWL_EXSTYLE);
             ex |= NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE;
-            if (_settings.ClickThrough) ex |= NativeMethods.WS_EX_TRANSPARENT;
+            if (wantTransparent) ex |= NativeMethods.WS_EX_TRANSPARENT;
             else ex &= ~NativeMethods.WS_EX_TRANSPARENT;
             NativeMethods.SetWindowLong(_hwnd, NativeMethods.GWL_EXSTYLE, ex);
         }
@@ -420,57 +464,26 @@ namespace MyLittleDesktopCat.UI
                 NativeMethods.SWP_NOSIZE
                 | NativeMethods.SWP_NOZORDER
                 | NativeMethods.SWP_NOACTIVATE
-                | NativeMethods.SWP_NOOWNERZORDER);
+                | NativeMethods.SWP_NOOWNERZORDER
+                | NativeMethods.SWP_NOSENDCHANGING);
         }
 
         private void UpdateTimerCadence()
         {
             TickRateMode desired = _isDragging ? TickRateMode.Active60Fps : _brain.RecommendedTickRate;
-            bool wantRendering = desired == TickRateMode.Active60Fps && Visibility == Visibility.Visible;
-
-            if (wantRendering && !_renderingHooked)
-            {
-                CompositionTarget.Rendering += OnCompositionRendering;
-                _renderingHooked = true;
-            }
-            else if (!wantRendering && _renderingHooked)
-            {
-                CompositionTarget.Rendering -= OnCompositionRendering;
-                _renderingHooked = false;
-            }
-
-            if (desired == _currentTickMode && _timer.Interval == DesiredTimerInterval(desired, wantRendering))
-                return;
-
+            if (desired == _currentTickMode) return;
             _currentTickMode = desired;
-            _timer.Interval = DesiredTimerInterval(desired, wantRendering);
-        }
 
-        private static TimeSpan DesiredTimerInterval(TickRateMode mode, bool renderingActive)
-        {
-            if (renderingActive) return TimeSpan.FromMilliseconds(250); // lightweight sleep/lock-screen heartbeat
-            return mode switch
+            _timer.Interval = desired switch
             {
-                TickRateMode.Active60Fps => TimeSpan.FromMilliseconds(250),
+                TickRateMode.Active60Fps => TimeSpan.FromMilliseconds(16),
                 TickRateMode.Calm12Fps   => TimeSpan.FromMilliseconds(83),
                 _                        => TimeSpan.FromMilliseconds(250),
             };
         }
 
-        private void OnCompositionRendering(object? sender, EventArgs e)
-        {
-            if (Visibility != Visibility.Visible || _currentTickMode != TickRateMode.Active60Fps)
-                return;
-            if (_clock.Elapsed.TotalSeconds - _lastTickSec < 0.014)
-                return;
-            StepFrame();
-        }
-
         private void OnTick(object? sender, EventArgs e)
         {
-            // When CompositionTarget.Rendering is actively driving 60 FPS, skip duplicate timer ticks.
-            if (_renderingHooked && (_clock.Elapsed.TotalSeconds - _lastTickSec) < 0.12)
-                return;
             StepFrame();
         }
 
@@ -519,9 +532,10 @@ namespace MyLittleDesktopCat.UI
                 && (nowUtc - _lastWorldScanUtc).TotalSeconds >= 2.0)
             {
                 _lastWorldScanUtc = nowUtc;
-                var (ledges, covering) = _topology.GetVisibleWindows(_hwnd);
+                var (ledges, covering, fgLedge) = _topology.GetVisibleWindows(_hwnd);
                 _cachedWindowLedges = ledges;
                 _cachedCoveringWindows = covering;
+                _cachedForegroundLedge = fgLedge;
             }
 
             Point cursorPhys = GetCurrentCursorPhysical();
@@ -535,8 +549,18 @@ namespace MyLittleDesktopCat.UI
             _prevCursorPhys = cursorPhys;
             _hasPrevCursor = true;
 
+            // Automatically pass clicks & cursor straight through to the taskbar whenever the pointer enters any taskbar region.
+            bool cursorOnTaskbar = !_topology.IsPointOnAnyMonitor(cursorPhys.X, cursorPhys.Y)
+                                   || cursorPhys.Y >= activeArea.Bottom - 2;
+            bool wantTempPassThrough = cursorOnTaskbar && !_isDragging && !_pointerPressed;
+            if (wantTempPassThrough != _tempTaskbarPassThrough)
+            {
+                _tempTaskbarPassThrough = wantTempPassThrough;
+                ApplyExtendedWindowStyles();
+            }
+
             // Fun rare startle hop if the cursor zips directly across a calm cat very fast
-            if (!_isDragging && cursorSpeed > 1450 * _dpiScale
+            if (!cursorOnTaskbar && !_isDragging && cursorSpeed > 1450 * _dpiScale
                 && (_brain.State is PetState.IdleSit or PetState.LoafSit))
             {
                 double cx = _brain.X + _catPhysSize * 0.5;
@@ -551,12 +575,14 @@ namespace MyLittleDesktopCat.UI
             _worldReusable.CombinedWorkArea = combined;
             _worldReusable.AllWorkAreas = allAreas;
             _worldReusable.WindowLedges = _cachedWindowLedges;
+            _worldReusable.ForegroundWindowLedge = _cachedForegroundLedge;
             _worldReusable.VisibleDesktopIcons = _settings.InteractWithDesktopIcons
                 ? _desktopIcons.GetVisibleDesktopIcons(_cachedCoveringWindows)
                 : Array.Empty<DesktopIconInfo>();
             _worldReusable.CursorPosition = cursorPhys;
             _worldReusable.CursorSpeed = cursorSpeed;
             _worldReusable.UserIdleSeconds = NativeMethods.GetUserIdleSeconds();
+            _worldReusable.IsCursorOnTaskbar = cursorOnTaskbar;
             _worldReusable.CatSize = _catPhysSize;
             _worldReusable.DpiScale = _dpiScale;
 
@@ -602,6 +628,7 @@ namespace MyLittleDesktopCat.UI
                 if (!_isDragging && (cursorPhys - _pressScreenPhys).Length > 6.0 * _dpiScale)
                 {
                     _isDragging = true;
+                    CatImage.Cursor = Cursors.Hand;
                     _brain.BeginPickUp();
                     UpdateTimerCadence();
                 }
@@ -618,6 +645,8 @@ namespace MyLittleDesktopCat.UI
                 }
                 return;
             }
+
+            if (_tempTaskbarPassThrough) return;
 
             if (!_pointerPressed && !_brain.IsPaused && _brain.State is not (PetState.Petted or PetState.RollBelly))
             {
@@ -641,6 +670,7 @@ namespace MyLittleDesktopCat.UI
         {
             if (!_pointerPressed) return;
             _pointerPressed = false;
+            CatImage.Cursor = null;
             CatImage.ReleaseMouseCapture();
 
             if (_isDragging)
@@ -665,6 +695,18 @@ namespace MyLittleDesktopCat.UI
             var pet = new MenuItem { Header = "Pet Cat" };
             pet.Click += (_, _) => _brain.TriggerPetted();
             menu.Items.Add(pet);
+
+            var sayHi = new MenuItem { Header = "Call Over / Say Hi" };
+            sayHi.Click += (_, _) => TriggerSayHi();
+            menu.Items.Add(sayHi);
+
+            var laser = new MenuItem { Header = "Play Laser Toy (18s)" };
+            laser.Click += (_, _) => TriggerLaserToy();
+            menu.Items.Add(laser);
+
+            var gift = new MenuItem { Header = "Bring Tiny Gift" };
+            gift.Click += (_, _) => TriggerBringGift();
+            menu.Items.Add(gift);
 
             var treat = new MenuItem { Header = "Give Fish Treat" };
             treat.Click += (_, _) => TriggerFeedTreat();

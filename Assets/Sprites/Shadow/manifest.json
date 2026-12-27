@@ -31,8 +31,8 @@
     },
     "walk": {
       "row": 4,
-      "frames": 8,
-      "fps": 10.5,
+      "frames": 12,
+      "fps": 12.0,
       "loop": true
     },
     "run": {
@@ -178,6 +178,48 @@
       "frames": 5,
       "fps": 11.0,
       "loop": false
+    },
+    "prowl_walk": {
+      "row": 29,
+      "frames": 10,
+      "fps": 8.5,
+      "loop": true
+    },
+    "greet_wave": {
+      "row": 30,
+      "frames": 6,
+      "fps": 7.5,
+      "loop": true
+    },
+    "meow_chat": {
+      "row": 31,
+      "frames": 6,
+      "fps": 7.0,
+      "loop": true
+    },
+    "knead_biscuits": {
+      "row": 32,
+      "frames": 8,
+      "fps": 6.5,
+      "loop": true
+    },
+    "bring_gift": {
+      "row": 33,
+      "frames": 6,
+      "fps": 6.5,
+      "loop": false
+    },
+    "watch_work": {
+      "row": 34,
+      "frames": 6,
+      "fps": 4.5,
+      "loop": true
+    },
+    "nuzzle_cheek": {
+      "row": 35,
+      "frames": 6,
+      "fps": 7.5,
+      "loop": true
     }
   }
 }

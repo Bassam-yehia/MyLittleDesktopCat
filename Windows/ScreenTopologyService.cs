@@ -154,11 +154,13 @@ namespace MyLittleDesktopCat.Windows
             return false;
         }
 
-        public (List<Rect> OpenWindowLedges, List<Rect> CoveringWindows) GetVisibleWindows(IntPtr selfHwnd)
+        public (List<Rect> OpenWindowLedges, List<Rect> CoveringWindows, Rect? ForegroundWindowLedge) GetVisibleWindows(IntPtr selfHwnd)
         {
             EnsureCache();
             var ledges = new List<Rect>(8);
             var covering = new List<Rect>(12);
+            Rect? foregroundLedge = null;
+            IntPtr fgHwnd = NativeMethods.GetForegroundWindow();
             var sb = new StringBuilder(64);
 
             NativeMethods.EnumWindows((hWnd, _) =>
@@ -198,13 +200,17 @@ namespace MyLittleDesktopCat.Windows
                     if (physRect.Top > hostMon.Top + 60)
                     {
                         ledges.Add(physRect);
+                        if (hWnd == fgHwnd && w >= 260)
+                        {
+                            foregroundLedge = physRect;
+                        }
                     }
                 }
 
                 return ledges.Count < 10;
             }, IntPtr.Zero);
 
-            return (ledges, covering);
+            return (ledges, covering, foregroundLedge);
         }
 
         public void Dispose()

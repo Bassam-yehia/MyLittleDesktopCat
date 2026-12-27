@@ -17,6 +17,8 @@ namespace MyLittleDesktopCat.Models
         public bool AutoHideOnFullscreen { get; set; } = true;
         public bool ClickThrough { get; set; } = false;
         public bool StartWithWindows { get; set; } = false;
+        public bool CompanionMode { get; set; } = true;
+        public bool RespectActiveCursor { get; set; } = true;
 
         public double? LastX { get; set; }
         public double? LastY { get; set; }

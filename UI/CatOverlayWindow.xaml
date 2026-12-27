@@ -17,7 +17,6 @@
            Stretch="Uniform"
            RenderOptions.BitmapScalingMode="NearestNeighbor"
            RenderOptions.EdgeMode="Aliased"
-           Cursor="Hand"
            MouseLeftButtonDown="CatImage_MouseLeftButtonDown"
            MouseMove="CatImage_MouseMove"
            MouseLeftButtonUp="CatImage_MouseLeftButtonUp"

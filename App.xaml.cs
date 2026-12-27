@@ -31,7 +31,7 @@ namespace MyLittleDesktopCat
             RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
 
             HookGlobalExceptionHandlers();
-            LifecycleLogger.Info($"Starting My Little Desktop Cat v5.0 (args='{string.Join(" ", e.Args)}', exe='{StartupService.GetCurrentExePath()}').");
+            LifecycleLogger.Info($"Starting My Little Desktop Cat v5.2 (args='{string.Join(" ", e.Args)}', exe='{StartupService.GetCurrentExePath()}').");
 
             base.OnStartup(e);
 
@@ -77,6 +77,9 @@ namespace MyLittleDesktopCat
             _tray = new TrayService(_availableCoats, _settings.CoatKey, _settings.Scale);
 
             _tray.CallCatRequested += () => _overlay.CallCatToCenter();
+            _tray.SayHiRequested += () => _overlay.TriggerSayHi();
+            _tray.LaserToyRequested += () => _overlay.TriggerLaserToy();
+            _tray.BringGiftRequested += () => _overlay.TriggerBringGift();
             _tray.PetCatRequested += () => _overlay.Brain.TriggerPetted();
             _tray.FeedTreatRequested += () => _overlay.TriggerFeedTreat();
             _tray.DropParachuteRequested += () => _overlay.TriggerParachuteDrop();

@@ -23,7 +23,7 @@ namespace MyLittleDesktopCat.UI
         private int _previewCycleTick;
 
         private static readonly string[] PreviewClipCycle =
-            { "idle_sit", "parachute_glide", "walk", "icon_poke", "roll_belly", "eat_treat" };
+            { "idle_sit", "walk", "prowl_walk", "greet_wave", "knead_biscuits", "bring_gift", "parachute_glide", "roll_belly" };
 
         public SettingsWindow(
             CatSettings settings,
@@ -99,6 +99,8 @@ namespace MyLittleDesktopCat.UI
             SpeedSlider.Value = _settings.SpeedMultiplier;
             ActivitySlider.Value = _settings.ActivityLevel;
 
+            CompanionModeCheck.IsChecked = _settings.CompanionMode;
+            RespectCursorCheck.IsChecked = _settings.RespectActiveCursor;
             ParachuteCheck.IsChecked = _settings.ParachuteOnDrop;
             ChaseCursorCheck.IsChecked = _settings.ChaseCursor;
             DesktopIconsCheck.IsChecked = _settings.InteractWithDesktopIcons;
@@ -131,11 +133,13 @@ namespace MyLittleDesktopCat.UI
             var brain = _overlay.Brain;
             StatusText.Text = brain.IsPaused ? "Paused" : brain.GetFriendlyStatus();
             int energy = (int)Math.Round(brain.Needs.Energy * 100);
-            int play = (int)Math.Round(brain.Needs.Playfulness * 100);
             int love = (int)Math.Round(brain.Needs.Affection * 100);
-            MoodText.Text = $"Energy: {energy}%   •   Playfulness: {play}%   •   Affection: {love}%";
+            MoodText.Text = $"Mood: {brain.Mood}   •   Energy: {energy}%   •   Affection: {love}%";
         }
 
+        private void SayHi_Click(object sender, RoutedEventArgs e) => _overlay.TriggerSayHi();
+        private void LaserToy_Click(object sender, RoutedEventArgs e) => _overlay.TriggerLaserToy();
+        private void BringGift_Click(object sender, RoutedEventArgs e) => _overlay.TriggerBringGift();
         private void TestParachute_Click(object sender, RoutedEventArgs e) => _overlay.TriggerParachuteDrop();
         private void PlayWithIcon_Click(object sender, RoutedEventArgs e) => _overlay.TriggerPlayWithIcon();
         private void FeedTreat_Click(object sender, RoutedEventArgs e) => _overlay.TriggerFeedTreat();
@@ -178,6 +182,8 @@ namespace MyLittleDesktopCat.UI
         private void OptionChanged(object sender, RoutedEventArgs e)
         {
             if (_suppressEvents) return;
+            _settings.CompanionMode = CompanionModeCheck.IsChecked == true;
+            _settings.RespectActiveCursor = RespectCursorCheck.IsChecked == true;
             _settings.ParachuteOnDrop = ParachuteCheck.IsChecked == true;
             _settings.ChaseCursor = ChaseCursorCheck.IsChecked == true;
             _settings.InteractWithDesktopIcons = DesktopIconsCheck.IsChecked == true;
@@ -206,6 +212,8 @@ namespace MyLittleDesktopCat.UI
             _settings.Scale = defaults.Scale;
             _settings.SpeedMultiplier = defaults.SpeedMultiplier;
             _settings.ActivityLevel = defaults.ActivityLevel;
+            _settings.CompanionMode = defaults.CompanionMode;
+            _settings.RespectActiveCursor = defaults.RespectActiveCursor;
             _settings.ParachuteOnDrop = defaults.ParachuteOnDrop;
             _settings.ChaseCursor = defaults.ChaseCursor;
             _settings.InteractWithDesktopIcons = defaults.InteractWithDesktopIcons;
